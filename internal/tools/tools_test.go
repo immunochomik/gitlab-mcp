@@ -10,8 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mark3labs/mcp-go/mcp"
 	gitlab "gitlab.com/gitlab-org/api/client-go"
 
+	"gitlab-mcp/internal/audit"
 	"gitlab-mcp/internal/config"
 	"gitlab-mcp/internal/policy"
 	"gitlab-mcp/internal/redact"
@@ -46,6 +48,7 @@ func TestToolSchemasExposeNewArguments(t *testing.T) {
 		want []string
 	}{
 		{policy.ListPipelines, []string{"page", "limit", "created_after", "created_before", "updated_after", "updated_before"}},
+		{policy.CreatePipeline, []string{"project", "ref", "variables_json"}},
 		{policy.GetJob, []string{"project", "job_id"}},
 		{policy.ListPipelineJobs, []string{"scope", "include_retried", "include_bridges", "follow_downstream", "max_depth", "page", "limit"}},
 		{policy.GetJobLog, []string{"offset", "limit"}},
@@ -188,6 +191,126 @@ func TestCreateMRNote(t *testing.T) {
 	}
 	if requests != 1 || note.ID != 123 || note.Body != "Please check the migration." {
 		t.Fatalf("requests = %d, note = %#v", requests, note)
+	}
+}
+
+func TestCreatePipeline(t *testing.T) {
+	for _, tc := range []struct {
+		name, ref, variables string
+	}{
+		{"branch", "main", ""},
+		{"tag", "v1.0.0", `[{"key":"RUN_DEPLOY","value":"true"},{"key":"CONFIG","value":"","variable_type":"file"}]`},
+		{"empty variables", "main", `[]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				if r.Method != http.MethodPost || r.URL.EscapedPath() != "/api/v4/projects/group%2Froot/pipeline" {
+					t.Errorf("request = %s %s", r.Method, r.URL.EscapedPath())
+				}
+				var payload map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Error(err)
+					return
+				}
+				want := map[string]any{"ref": tc.ref}
+				if tc.variables != "" {
+					var variables []any
+					if err := json.Unmarshal([]byte(tc.variables), &variables); err != nil {
+						t.Error(err)
+					}
+					want["variables"] = variables
+				}
+				if !reflect.DeepEqual(payload, want) {
+					t.Errorf("payload = %#v, want %#v", payload, want)
+				}
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `{"id":61,"project_id":8,"status":"pending","ref":%q,"sha":"abc","web_url":"https://gitlab.example.com/group/root/-/pipelines/61"}`, tc.ref)
+			}))
+			defer server.Close()
+			tools := testTools(t, server.URL)
+			args := map[string]any{"project": server.URL + "/group/root.git", "ref": tc.ref}
+			if tc.variables != "" {
+				args["variables_json"] = tc.variables
+			}
+			out, err := tools.createPipeline(context.Background(), args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result pipelineSummary
+			if err := json.Unmarshal([]byte(out), &result); err != nil {
+				t.Fatal(err)
+			}
+			if requests != 1 || result.ID != 61 || result.ProjectID != 8 || result.Status != "pending" || result.Ref != tc.ref || result.SHA != "abc" || result.WebURL == "" {
+				t.Fatalf("unexpected result: %s (requests: %d)", out, requests)
+			}
+		})
+	}
+}
+
+func TestCreatePipelineRejectsInvalidArguments(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+	}))
+	defer server.Close()
+	tools := testTools(t, server.URL)
+	for _, ref := range []any{nil, "", "  ", 123} {
+		if _, err := tools.createPipeline(context.Background(), map[string]any{"project": "group/root", "ref": ref}); err == nil {
+			t.Errorf("expected error for ref %v", ref)
+		}
+	}
+	for _, variables := range []any{123, "", "null", "{}", "[null]", `[{"key":"X"}]`, `[{"key":" ","value":"x"}]`, `[{"key":"X","value":123}]`, `[{"key":"X","value":"x","variable_type":"invalid"}]`} {
+		if _, err := tools.createPipeline(context.Background(), map[string]any{"project": "group/root", "ref": "main", "variables_json": variables}); err == nil {
+			t.Errorf("expected error for variables %v", variables)
+		}
+	}
+	if requests != 0 {
+		t.Fatalf("invalid arguments sent %d requests", requests)
+	}
+}
+
+func TestCreatePipelinePolicyAndUpstreamErrors(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		http.Error(w, `{"message":"ref not found"}`, http.StatusBadRequest)
+	}))
+	defer server.Close()
+	tools := testTools(t, server.URL)
+	tools.audit, _ = audit.New("")
+	var spec handlerSpec
+	for _, candidate := range tools.handlerSpecs() {
+		if candidate.name == policy.CreatePipeline {
+			spec = candidate
+		}
+	}
+	if spec.fn == nil {
+		t.Fatal("create_pipeline is not registered")
+	}
+	call := func(project string) *mcp.CallToolResult {
+		t.Helper()
+		req := mcp.CallToolRequest{}
+		req.Params.Arguments = map[string]any{"project": project, "ref": "main"}
+		result, err := tools.wrap(spec)(context.Background(), req)
+		if err != nil || !result.IsError {
+			t.Fatalf("expected tool error, got %#v, %v", result, err)
+		}
+		return result
+	}
+	call("group/root") // No explicit permission.
+	tools.cfg.Defaults.Allow = append(tools.cfg.Defaults.Allow, policy.CreatePipeline)
+	call("other/root") // Unknown project.
+	tools.cfg.Projects[0].Deny = []string{policy.CreatePipeline}
+	call("group/root") // Explicit deny wins.
+	if requests != 0 {
+		t.Fatalf("denied calls sent %d requests", requests)
+	}
+	tools.cfg.Projects[0].Deny = nil
+	result := call("group/root")
+	if requests != 1 || !strings.Contains(result.Content[0].(mcp.TextContent).Text, "400") {
+		t.Fatalf("upstream error not returned: %#v, requests: %d", result, requests)
 	}
 }
 

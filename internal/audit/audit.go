@@ -44,7 +44,9 @@ func (l *Logger) Log(tool, project string, args map[string]any, err error) {
 	}
 	red := map[string]any{}
 	for k, v := range args {
-		if s, ok := v.(string); ok && len(s) > 300 {
+		if k == "variables_json" {
+			red[k] = "[REDACTED]"
+		} else if s, ok := v.(string); ok && len(s) > 300 {
 			red[k] = s[:300] + "…"
 		} else {
 			red[k] = v

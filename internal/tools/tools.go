@@ -230,6 +230,11 @@ func (t *Tools) handlerSpecs() []handlerSpec {
 			mcp.WithString("updated_after", mcp.Description("RFC3339 timestamp")),
 			mcp.WithString("updated_before", mcp.Description("RFC3339 timestamp")),
 		}, fn: t.listPipelines},
+		{name: policy.CreatePipeline, proj: true, desc: "Create a pipeline on a branch or tag to run jobs selected by the project's CI rules", opts: []mcp.ToolOption{
+			mcp.WithString("project", mcp.Required()),
+			mcp.WithString("ref", mcp.Required(), mcp.Description("Branch or tag to run the pipeline on")),
+			mcp.WithString("variables_json", mcp.Description(`Optional JSON array of {"key":"NAME","value":"text","variable_type":"env_var|file"}; variable_type defaults to env_var`)),
+		}, fn: t.createPipeline},
 		{name: policy.GetPipeline, proj: true, desc: "Get pipeline status", opts: []mcp.ToolOption{mcp.WithString("project", mcp.Required()), mcp.WithNumber("pipeline_id", mcp.Required())}, fn: t.getPipeline},
 		{name: policy.ListPipelineJobs, proj: true, desc: "List pipeline jobs, including retried attempts, status filtering, bridges, and downstream pipelines", opts: []mcp.ToolOption{
 			mcp.WithString("project", mcp.Required()), mcp.WithNumber("pipeline_id", mcp.Required()),
@@ -708,6 +713,39 @@ func (t *Tools) listPipelines(ctx context.Context, args map[string]any) (string,
 		out = append(out, pipelineSummary{ID: pl.ID, Status: pl.Status, Ref: pl.Ref, SHA: pl.SHA, WebURL: pl.WebURL})
 	}
 	return toJSON(out), nil
+}
+
+func (t *Tools) createPipeline(ctx context.Context, args map[string]any) (string, error) {
+	p := normalizeProject(t.cfg.GitLab.URL, getString(args, "project"))
+	ref := getString(args, "ref")
+	if strings.TrimSpace(ref) == "" {
+		return "", errors.New("ref must be a non-empty branch or tag")
+	}
+	opts := &gitlab.CreatePipelineOptions{Ref: ptr(ref)}
+	if raw, present := args["variables_json"]; present {
+		value, ok := raw.(string)
+		if !ok {
+			return "", errors.New("variables_json must be a JSON array")
+		}
+		var variables []*gitlab.PipelineVariableOptions
+		if err := json.Unmarshal([]byte(value), &variables); err != nil || variables == nil {
+			return "", errors.New("variables_json must be a JSON array of variable objects")
+		}
+		for i, variable := range variables {
+			if variable == nil || variable.Key == nil || strings.TrimSpace(*variable.Key) == "" || variable.Value == nil {
+				return "", fmt.Errorf("variables_json[%d] must have a non-empty key and a string value", i)
+			}
+			if variable.VariableType != nil && *variable.VariableType != "env_var" && *variable.VariableType != "file" {
+				return "", fmt.Errorf("variables_json[%d].variable_type must be env_var or file", i)
+			}
+		}
+		opts.Variables = &variables
+	}
+	pl, _, err := t.gl.Pipelines.CreatePipeline(p, opts, gitlab.WithContext(ctx))
+	if err != nil {
+		return "", err
+	}
+	return toJSON(pipelineSummary{ID: pl.ID, ProjectID: pl.ProjectID, Status: pl.Status, Ref: pl.Ref, SHA: pl.SHA, WebURL: pl.WebURL}), nil
 }
 
 func (t *Tools) getPipeline(ctx context.Context, args map[string]any) (string, error) {

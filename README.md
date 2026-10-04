@@ -23,7 +23,7 @@ Writes (optional):
 - `create_branch`, `commit_files`
 
 Pipelines / jobs:
-- `list_pipelines`, `get_pipeline`, `list_pipeline_jobs`, `get_job`, `get_job_log`, `get_trivy_report`
+- `list_pipelines`, `create_pipeline` (optional write), `get_pipeline`, `list_pipeline_jobs`, `get_job`, `get_job_log`, `get_trivy_report`
 
 Anything not listed (merge, approve, close, delete, etc.) **is not registered** — the policy layer doesn't need to be consulted; it can't be called.
 
@@ -84,6 +84,17 @@ All logs pass through the redactor before returned to the agent.
 
 ## Tools details
 
+- `create_pipeline` — starts a pipeline using GitLab's
+  [Pipelines API](https://docs.gitlab.com/api/pipelines/#create-a-new-pipeline)
+  (`POST /projects/:id/pipeline`). Requires `project` and `ref` (a branch or tag).
+  Optionally pass `variables_json`, for example
+  `[{"key":"RUN_DEPLOY","value":"true"},{"key":"ENVIRONMENT","value":"staging"}]`.
+  Each variable requires a string `key` and `value`; `variable_type` may be
+  `env_var` (the default) or `file`. Returns the pipeline ID, project ID, status,
+  ref, SHA, and URL. Jobs run according to the project's CI rules; this does not
+  play an existing manual job. Add `create_pipeline` to a project's `allow` list
+  or `defaults.allow` to enable it. Variable arguments are omitted from audit
+  logs because they may contain secrets.
 - `list_pipelines` — accepts `page` (default 1), `limit` (default 20, maximum
   100), `status`, `ref`, and `created_after`, `created_before`, `updated_after`,
   `updated_before` as RFC3339 timestamps (e.g. `2026-09-01T00:00:00Z`). Increment
@@ -143,7 +154,7 @@ go build -o gitlab-mcp ./main.go
 Start the server:
 ```bash
 ./gitlab-mcp --config ~/.config/gitlab-mcp/config.yaml
-# logs: gitlab-mcp 0.6.0 listening on 127.0.0.1:8787 (streamable HTTP)
+# logs: gitlab-mcp 0.7.0 listening on 127.0.0.1:8787 (streamable HTTP)
 ```
 
 Then configure the agent harness to connect at `http://127.0.0.1:8787/mcp`.

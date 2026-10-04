@@ -48,6 +48,8 @@ projects:
       - create_mr
       - create_mr_note
       - update_mr
+      # Uncomment to allow starting CI pipelines in this group:
+      # - create_pipeline
     # deny: []
 
 # Redaction settings (get_job_log output)

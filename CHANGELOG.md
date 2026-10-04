@@ -7,6 +7,13 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-10-04
+
+### Added
+
+- Policy-controlled `create_pipeline` action to run CI pipelines on a branch or
+  tag, with optional environment/file variables and secret-safe audit arguments.
+
 ## [0.6.0] - 2026-09-30
 
 ### Added
@@ -58,7 +65,8 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   audit logging, repository and merge-request tools, pipeline and job tools,
   and HTTP and stdio transports.
 
-[Unreleased]: https://github.com/immunochomik/gitlab-mcp/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/immunochomik/gitlab-mcp/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/immunochomik/gitlab-mcp/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/immunochomik/gitlab-mcp/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/immunochomik/gitlab-mcp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/immunochomik/gitlab-mcp/compare/v0.3.0...v0.4.0

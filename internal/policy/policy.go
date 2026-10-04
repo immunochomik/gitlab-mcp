@@ -31,6 +31,7 @@ const (
 	CreateBranch     = "create_branch"
 	CommitFiles      = "commit_files"
 	ListPipelines    = "list_pipelines"
+	CreatePipeline   = "create_pipeline"
 	GetPipeline      = "get_pipeline"
 	ListPipelineJobs = "list_pipeline_jobs"
 	GetJob           = "get_job"
@@ -43,7 +44,7 @@ var All = []string{
 	ListProjects, GetProject, ListBranches, GetFile, ListTree,
 	SearchMRs, GetMR, ListMRNotes, CreateMRNote, GetMRChanges, CreateMR, UpdateMR,
 	CreateBranch, CommitFiles,
-	ListPipelines, GetPipeline, ListPipelineJobs, GetJob, GetJobLog, GetTrivyReport,
+	ListPipelines, CreatePipeline, GetPipeline, ListPipelineJobs, GetJob, GetJobLog, GetTrivyReport,
 }
 
 type Policy struct {
