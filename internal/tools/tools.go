@@ -248,6 +248,10 @@ func (t *Tools) handlerSpecs() []handlerSpec {
 		{name: policy.GetJob, proj: true, desc: "Get a job by ID, including its exact name, stage, status, ref, and pipeline metadata", opts: []mcp.ToolOption{
 			mcp.WithString("project", mcp.Required()), mcp.WithNumber("job_id", mcp.Required()),
 		}, fn: t.getJob},
+		{name: policy.PlayJob, proj: true, desc: "Start an existing manual job selected by job ID. Use list_pipeline_jobs with scope manual to find it; CI rules must have included the job in the pipeline.", opts: []mcp.ToolOption{
+			mcp.WithString("project", mcp.Required()), mcp.WithNumber("job_id", mcp.Required()),
+			mcp.WithString("variables_json", mcp.Description(`Optional JSON array of {"key":"NAME","value":"text"} to supply to the manual job`)),
+		}, fn: t.playJob},
 		{name: policy.GetJobLog, proj: true, desc: "Get a byte range of a job log (secrets redacted per server config)", opts: []mcp.ToolOption{
 			mcp.WithString("project", mcp.Required()), mcp.WithNumber("job_id", mcp.Required()),
 			mcp.WithNumber("offset", mcp.Description("Zero-based raw byte offset (default 0)")),
@@ -780,17 +784,57 @@ func (t *Tools) getJob(ctx context.Context, args map[string]any) (string, error)
 	if err != nil {
 		return "", err
 	}
+	return jobJSON(p, job), nil
+}
+
+func (t *Tools) playJob(ctx context.Context, args map[string]any) (string, error) {
+	p := normalizeProject(t.cfg.GitLab.URL, getString(args, "project"))
+	id := getInt(args, "job_id")
+	if id <= 0 {
+		return "", errors.New("job_id must be a positive integer")
+	}
+	if value, ok := args["job_id"].(float64); ok && value != float64(id) {
+		return "", errors.New("job_id must be a positive integer")
+	}
+	opts := &gitlab.PlayJobOptions{}
+	if raw, present := args["variables_json"]; present {
+		value, ok := raw.(string)
+		if !ok {
+			return "", errors.New("variables_json must be a JSON array")
+		}
+		var variables []*gitlab.JobVariableOptions
+		if err := json.Unmarshal([]byte(value), &variables); err != nil || variables == nil {
+			return "", errors.New("variables_json must be a JSON array of variable objects")
+		}
+		for i, variable := range variables {
+			if variable == nil || variable.Key == nil || strings.TrimSpace(*variable.Key) == "" || variable.Value == nil {
+				return "", fmt.Errorf("variables_json[%d] must have a non-empty key and a string value", i)
+			}
+			if variable.VariableType != nil {
+				return "", fmt.Errorf("variables_json[%d] supports only key and value; set file variables when creating the pipeline", i)
+			}
+		}
+		opts.JobVariablesAttributes = &variables
+	}
+	job, _, err := t.gl.Jobs.PlayJob(p, id, opts, gitlab.WithContext(ctx))
+	if err != nil {
+		return "", err
+	}
+	return jobJSON(p, job), nil
+}
+
+func jobJSON(project string, job *gitlab.Job) string {
 	return toJSON(struct {
 		jobSummary
 		Ref      string          `json:"ref"`
 		Pipeline pipelineSummary `json:"pipeline"`
 	}{
 		jobSummary: jobSummary{ID: job.ID, Name: job.Name, Stage: job.Stage, Status: job.Status,
-			WebURL: job.WebURL, Project: p, PipelineID: job.Pipeline.ID},
+			WebURL: job.WebURL, Project: project, PipelineID: job.Pipeline.ID},
 		Ref: job.Ref,
 		Pipeline: pipelineSummary{ID: job.Pipeline.ID, ProjectID: job.Pipeline.ProjectID,
 			Status: job.Pipeline.Status, Ref: job.Pipeline.Ref, SHA: job.Pipeline.Sha},
-	}), nil
+	})
 }
 
 func (t *Tools) listPipelineJobs(ctx context.Context, args map[string]any) (string, error) {

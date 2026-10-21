@@ -23,7 +23,7 @@ Writes (optional):
 - `create_branch`, `commit_files`
 
 Pipelines / jobs:
-- `list_pipelines`, `create_pipeline` (optional write), `get_pipeline`, `list_pipeline_jobs`, `get_job`, `get_job_log`, `get_trivy_report`
+- `list_pipelines`, `create_pipeline` (optional write), `get_pipeline`, `list_pipeline_jobs`, `get_job`, `play_job` (optional write), `get_job_log`, `get_trivy_report`
 
 Anything not listed (merge, approve, close, delete, etc.) **is not registered** — the policy layer doesn't need to be consulted; it can't be called.
 
@@ -95,6 +95,15 @@ All logs pass through the redactor before returned to the agent.
   play an existing manual job. Add `create_pipeline` to a project's `allow` list
   or `defaults.allow` to enable it. Variable arguments are omitted from audit
   logs because they may contain secrets.
+- `play_job` — starts an existing manual job using GitLab's
+  [Jobs API](https://docs.gitlab.com/api/jobs/#run-a-job)
+  (`POST /projects/:id/jobs/:job_id/play`). Requires `project` and a positive
+  integer `job_id`. Optionally pass `variables_json` as an array of string
+  key/value objects, e.g. `[{"key":"CVE_SCAN_NAME","value":"support-portal"}]`.
+  Returns the job ID, exact name, stage, status, URL, ref, and pipeline metadata.
+  Add `play_job` to a project's `allow` list or `defaults.allow` to enable it.
+  Variable arguments are redacted in audit logs. GitLab enforces whether the job
+  can be played and the caller's permissions.
 - `list_pipelines` — accepts `page` (default 1), `limit` (default 20, maximum
   100), `status`, `ref`, and `created_after`, `created_before`, `updated_after`,
   `updated_before` as RFC3339 timestamps (e.g. `2026-09-01T00:00:00Z`). Increment
@@ -128,6 +137,25 @@ All logs pass through the redactor before returned to the agent.
 - `create_mr_note` — posts a general MR comment using `project`, `mr_iid`, and `body`. Add it to a project's `allow` list to enable it; it does not create a comment on a specific diff line.
 - `update_mr` — changes an MR's `title` or `description` using `project` and `mr_iid`. At least one field is required; an empty `description` clears it. Add `update_mr` to `defaults.allow` or a project's `allow` list to enable it.
 
+### Run a manual CVE scan
+
+Enable `create_pipeline`, `list_pipeline_jobs`, and `play_job` for the project,
+then call the tools in order (replace the example IDs with returned IDs):
+
+1. `create_pipeline` with `{"project":"k8s/support-portal","ref":"your-feature-branch"}`.
+2. `list_pipeline_jobs` with `{"project":"k8s/support-portal","pipeline_id":61,"scope":["manual"]}`.
+   Find the job whose exact name is `cve:prebuild-scan`; paginate if needed.
+3. `play_job` with `{"project":"k8s/support-portal","job_id":987}`.
+
+The job must exist in that pipeline. With the example rules that include it
+only for schedules or non-default branches, creating an API pipeline on the
+default branch does not include the scan job. To run it automatically via API,
+add an opt-in rule such as
+`if: '$CI_PIPELINE_SOURCE == "schedule" || $CVE_SCAN_ONLY == "true"'`
+before the manual fallback rule, then pass
+`variables_json: '[{"key":"CVE_SCAN_ONLY","value":"true"}]'` to
+`create_pipeline`. Other jobs still follow their own CI rules.
+
 ## Threat model
 
 This server solves "the agent cannot retrieve the token through MCP tools" and "only explicitly allowed actions are exposed". It does **_not_** protect against:
@@ -154,7 +182,7 @@ go build -o gitlab-mcp ./main.go
 Start the server:
 ```bash
 ./gitlab-mcp --config ~/.config/gitlab-mcp/config.yaml
-# logs: gitlab-mcp 0.7.0 listening on 127.0.0.1:8787 (streamable HTTP)
+# logs: gitlab-mcp 0.8.0 listening on 127.0.0.1:8787 (streamable HTTP)
 ```
 
 Then configure the agent harness to connect at `http://127.0.0.1:8787/mcp`.

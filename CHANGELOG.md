@@ -7,6 +7,14 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-10-21
+
+### Added
+
+- Policy-controlled `play_job` action to start existing manual CI jobs, with
+  optional job variables and secret-safe audit arguments.
+- Documented workflow for creating a pipeline and playing a manual CVE scan job.
+
 ## [0.7.0] - 2026-10-04
 
 ### Added
@@ -65,7 +73,8 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   audit logging, repository and merge-request tools, pipeline and job tools,
   and HTTP and stdio transports.
 
-[Unreleased]: https://github.com/immunochomik/gitlab-mcp/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/immunochomik/gitlab-mcp/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/immunochomik/gitlab-mcp/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/immunochomik/gitlab-mcp/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/immunochomik/gitlab-mcp/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/immunochomik/gitlab-mcp/compare/v0.4.0...v0.5.0

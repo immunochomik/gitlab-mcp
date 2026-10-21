@@ -35,6 +35,7 @@ const (
 	GetPipeline      = "get_pipeline"
 	ListPipelineJobs = "list_pipeline_jobs"
 	GetJob           = "get_job"
+	PlayJob          = "play_job"
 	GetJobLog        = "get_job_log"
 	GetTrivyReport   = "get_trivy_report"
 )
@@ -44,7 +45,7 @@ var All = []string{
 	ListProjects, GetProject, ListBranches, GetFile, ListTree,
 	SearchMRs, GetMR, ListMRNotes, CreateMRNote, GetMRChanges, CreateMR, UpdateMR,
 	CreateBranch, CommitFiles,
-	ListPipelines, CreatePipeline, GetPipeline, ListPipelineJobs, GetJob, GetJobLog, GetTrivyReport,
+	ListPipelines, CreatePipeline, GetPipeline, ListPipelineJobs, GetJob, PlayJob, GetJobLog, GetTrivyReport,
 }
 
 type Policy struct {

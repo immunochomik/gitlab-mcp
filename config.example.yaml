@@ -50,6 +50,8 @@ projects:
       - update_mr
       # Uncomment to allow starting CI pipelines in this group:
       # - create_pipeline
+      # Uncomment to allow starting existing manual CI jobs in this group:
+      # - play_job
     # deny: []
 
 # Redaction settings (get_job_log output)

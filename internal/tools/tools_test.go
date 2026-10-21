@@ -50,6 +50,7 @@ func TestToolSchemasExposeNewArguments(t *testing.T) {
 		{policy.ListPipelines, []string{"page", "limit", "created_after", "created_before", "updated_after", "updated_before"}},
 		{policy.CreatePipeline, []string{"project", "ref", "variables_json"}},
 		{policy.GetJob, []string{"project", "job_id"}},
+		{policy.PlayJob, []string{"project", "job_id", "variables_json"}},
 		{policy.ListPipelineJobs, []string{"scope", "include_retried", "include_bridges", "follow_downstream", "max_depth", "page", "limit"}},
 		{policy.GetJobLog, []string{"offset", "limit"}},
 		{policy.CreateMRNote, []string{"project", "mr_iid", "body"}},
@@ -304,6 +305,122 @@ func TestCreatePipelinePolicyAndUpstreamErrors(t *testing.T) {
 	call("other/root") // Unknown project.
 	tools.cfg.Projects[0].Deny = []string{policy.CreatePipeline}
 	call("group/root") // Explicit deny wins.
+	if requests != 0 {
+		t.Fatalf("denied calls sent %d requests", requests)
+	}
+	tools.cfg.Projects[0].Deny = nil
+	result := call("group/root")
+	if requests != 1 || !strings.Contains(result.Content[0].(mcp.TextContent).Text, "400") {
+		t.Fatalf("upstream error not returned: %#v, requests: %d", result, requests)
+	}
+}
+
+func TestPlayJob(t *testing.T) {
+	for _, variables := range []string{"", `[]`, `[{"key":"CVE_SCAN_NAME","value":"support-portal"},{"key":"EMPTY","value":""}]`} {
+		t.Run(variables, func(t *testing.T) {
+			requests := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				if r.Method != http.MethodPost || r.URL.EscapedPath() != "/api/v4/projects/group%2Froot/jobs/987/play" {
+					t.Errorf("request = %s %s", r.Method, r.URL.EscapedPath())
+				}
+				var payload map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Error(err)
+					return
+				}
+				want := map[string]any{}
+				if variables != "" {
+					var values []any
+					if err := json.Unmarshal([]byte(variables), &values); err != nil {
+						t.Error(err)
+					}
+					want["job_variables_attributes"] = values
+				}
+				if !reflect.DeepEqual(payload, want) {
+					t.Errorf("payload = %#v, want %#v", payload, want)
+				}
+				fmt.Fprint(w, `{"id":987,"name":"cve:prebuild-scan","stage":"scan","status":"pending","ref":"feature","web_url":"https://gitlab.example.com/group/root/-/jobs/987","pipeline":{"id":321,"project_id":8,"ref":"feature","sha":"abc","status":"running"}}`)
+			}))
+			defer server.Close()
+			args := map[string]any{"project": server.URL + "/group/root.git", "job_id": float64(987)}
+			if variables != "" {
+				args["variables_json"] = variables
+			}
+			out, err := testTools(t, server.URL).playJob(context.Background(), args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result struct {
+				jobSummary
+				Ref      string          `json:"ref"`
+				Pipeline pipelineSummary `json:"pipeline"`
+			}
+			if err := json.Unmarshal([]byte(out), &result); err != nil {
+				t.Fatal(err)
+			}
+			if requests != 1 || result.ID != 987 || result.Name != "cve:prebuild-scan" || result.Stage != "scan" || result.Status != "pending" || result.Project != "group/root" || result.PipelineID != 321 || result.Ref != "feature" || result.Pipeline.ProjectID != 8 || result.Pipeline.SHA != "abc" || result.WebURL == "" {
+				t.Fatalf("unexpected result: %s (requests: %d)", out, requests)
+			}
+		})
+	}
+}
+
+func TestPlayJobRejectsInvalidArguments(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+	}))
+	defer server.Close()
+	tools := testTools(t, server.URL)
+	for _, id := range []any{nil, 0, -1, 1.5, "987", json.Number("1.5")} {
+		if _, err := tools.playJob(context.Background(), map[string]any{"project": "group/root", "job_id": id}); err == nil {
+			t.Errorf("expected error for job_id %v", id)
+		}
+	}
+	for _, variables := range []any{123, "", "null", "{}", "[null]", `[{"key":"X"}]`, `[{"key":" ","value":"x"}]`, `[{"key":"X","value":123}]`, `[{"key":"X","value":"x","variable_type":"file"}]`} {
+		if _, err := tools.playJob(context.Background(), map[string]any{"project": "group/root", "job_id": 987, "variables_json": variables}); err == nil {
+			t.Errorf("expected error for variables %v", variables)
+		}
+	}
+	if requests != 0 {
+		t.Fatalf("invalid arguments sent %d requests", requests)
+	}
+}
+
+func TestPlayJobPolicyAndUpstreamErrors(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		http.Error(w, `{"message":"Job is not playable"}`, http.StatusBadRequest)
+	}))
+	defer server.Close()
+	tools := testTools(t, server.URL)
+	tools.audit, _ = audit.New("")
+	var spec handlerSpec
+	for _, candidate := range tools.handlerSpecs() {
+		if candidate.name == policy.PlayJob {
+			spec = candidate
+		}
+	}
+	if spec.fn == nil {
+		t.Fatal("play_job is not registered")
+	}
+	call := func(project string) *mcp.CallToolResult {
+		t.Helper()
+		req := mcp.CallToolRequest{}
+		req.Params.Arguments = map[string]any{"project": project, "job_id": 987}
+		result, err := tools.wrap(spec)(context.Background(), req)
+		if err != nil || !result.IsError {
+			t.Fatalf("expected tool error, got %#v, %v", result, err)
+		}
+		return result
+	}
+	call("group/root")
+	tools.cfg.Defaults.Allow = append(tools.cfg.Defaults.Allow, policy.PlayJob)
+	call("other/root")
+	tools.cfg.Projects[0].Deny = []string{policy.PlayJob}
+	call("group/root")
 	if requests != 0 {
 		t.Fatalf("denied calls sent %d requests", requests)
 	}
