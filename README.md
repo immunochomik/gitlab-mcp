@@ -74,6 +74,23 @@ For each requested (project, action):
 
 `list_projects` is special: it enumerates only the configured patterns and expands `group/*` federated patterns by listing group projects. Actions are then still filtered by the glob match.
 
+### File access denied
+
+An error such as `action "get_file" is not permitted for project ...` comes
+from this server's YAML policy. Permission to read MR diffs with `get_mr_changes`
+does not grant permission to read full repository files.
+
+For existing configs, add `get_file` and `list_tree` to `defaults.allow` to read
+files and browse all configured projects, or to a matching project's `allow`
+list for narrower access. Editing files requires the separate `commit_files`
+permission (already included in the example config). Matching project denies
+still take precedence, and projects must match a configured pattern.
+
+Restart the server after editing its config; policy is loaded at startup.
+Updating the binary or example config does not modify your existing config.
+For CI changes, use `get_file` with `path: ".gitlab-ci.yml"` and `ref` set to
+the MR's source branch to inspect the full file, including `workflow:rules`.
+
 ## Redaction
 
 - **Builtin regexes**: `glpat-*`, `AKIA*`, `ghp_`, JWTs, private-key blocks, `Authorization: Bearer`, and key=value assignments for `password|token|secret|...`.

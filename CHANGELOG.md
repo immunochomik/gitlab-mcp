@@ -15,6 +15,12 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   optional job variables and secret-safe audit arguments.
 - Documented workflow for creating a pipeline and playing a manual CVE scan job.
 
+### Fixed
+
+- Added missing `get_file` and `list_tree` permissions to the example config so
+  configured projects support reading full CI files and browsing repositories.
+- Documented how to update existing configs and restart after policy changes.
+
 ## [0.7.0] - 2026-10-04
 
 ### Added
