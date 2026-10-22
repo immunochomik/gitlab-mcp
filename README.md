@@ -144,11 +144,36 @@ All logs pass through the redactor before returned to the agent.
 - `commit_files` — sends `files_json` as a JSON array:
   ```json
   [
-    {"path": "src/main.go", "content": "...", "action" "create"},
+    {"path": "src/main.go", "content": "...", "action": "create"},
     {"path": "docs/readme.md", "action": "delete"}
   ]
   ```
-  `action` defaults to `create` and may also be `update` or `delete`.
+  `action` defaults to `create` and may also be `update`, `delete`, or `patch`.
+  Use `patch` to change specific text without supplying the whole file:
+  ```json
+  [
+    {
+      "path": ".gitlab-ci.yml",
+      "action": "patch",
+      "edits": [
+        {"old_text": "    - if: $CI_PIPELINE_SOURCE == \"schedule\"", "new_text": "    - if: $CI_PIPELINE_SOURCE == \"schedule\" || $CVE_SCAN_ONLY == \"true\""}
+      ]
+    }
+  ]
+  ```
+  Patches require both `commit_files` and `get_file` permission. The server reads
+  the file at `branch`, then applies edits in order. Each non-empty `old_text`
+  must match exactly once; include enough surrounding text to identify it.
+  `new_text` is required and may be empty to delete text. Do not supply `content`
+  with `patch`; edits are supported only with `action: "patch"`.
+  All entries are submitted in one commit after every patch succeeds. Missing
+  or ambiguous matches abort without committing. Duplicate paths are rejected;
+  combine edits for a file into one entry. Untouched text and line endings are
+  preserved. Patching requires valid UTF-8 text no larger than 512 KiB.
+  Each patched file uses GitLab's
+  [`last_commit_id`](https://docs.gitlab.com/api/commits/#create-a-commit-with-multiple-files-and-actions)
+  guard against concurrent edits. If GitLab rejects a stale revision, read the
+  latest file and review the edits before retrying.
 - `create_branch` — if `ref` omitted, uses the project's default branch.
 - `create_mr` — requires `title` and `source_branch`; `target_branch` picks the project's default branch if absent. This only *creates* the MR; there is no way to merge (by design).
 - `create_mr_note` — posts a general MR comment using `project`, `mr_iid`, and `body`. Add it to a project's `allow` list to enable it; it does not create a comment on a specific diff line.

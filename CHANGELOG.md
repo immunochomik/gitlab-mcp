@@ -7,6 +7,13 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- Partial text edits in `commit_files` through `action: "patch"` and ordered
+  `old_text`/`new_text` replacements, preserving all untouched file content.
+- Exact single-match validation, read-policy checks, and GitLab file revision
+  guards for patches; unsuccessful patches never submit a commit.
+
 ## [0.8.0] - 2026-10-21
 
 ### Added

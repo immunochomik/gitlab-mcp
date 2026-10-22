@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -218,7 +219,7 @@ func (t *Tools) handlerSpecs() []handlerSpec {
 			mcp.WithString("project", mcp.Required()), mcp.WithNumber("mr_iid", mcp.Required()), mcp.WithString("title"), mcp.WithString("description"),
 		}, fn: t.updateMR},
 		{name: policy.CreateBranch, proj: true, desc: "Create a branch from a ref (defaults to project default branch)", opts: []mcp.ToolOption{mcp.WithString("project", mcp.Required()), mcp.WithString("branch", mcp.Required()), mcp.WithString("ref")}, fn: t.createBranch},
-		{name: policy.CommitFiles, proj: true, desc: `Commit files to a branch. files_json is a JSON array of {"path": "...", "content": "...", "action": "create|update|delete"}`, opts: []mcp.ToolOption{
+		{name: policy.CommitFiles, proj: true, desc: `Commit files to a branch. files_json is a JSON array. Use {"path":"...","action":"patch","edits":[{"old_text":"exact existing text","new_text":"replacement"}]} for partial edits without rewriting files (requires get_file permission). Each old_text must match exactly once; edits apply in order. Full-file actions remain {"path":"...","content":"...","action":"create|update|delete"}.`, opts: []mcp.ToolOption{
 			mcp.WithString("project", mcp.Required()), mcp.WithString("branch", mcp.Required()), mcp.WithString("commit_message", mcp.Required()), mcp.WithString("files_json", mcp.Required()),
 		}, fn: t.commitFiles},
 		{name: policy.ListPipelines, proj: true, desc: "List a page of project pipelines, optionally filtered by creation or update time. Increment page to retrieve older results; an empty array means no more results.", opts: []mcp.ToolOption{
@@ -619,39 +620,108 @@ func (t *Tools) createBranch(ctx context.Context, args map[string]any) (string, 
 }
 
 type fileAction struct {
-	Path    string `json:"path"`
-	Content string `json:"content"`
-	Action  string `json:"action"` // create | update | delete (default: create)
+	Path    string     `json:"path"`
+	Content *string    `json:"content"`
+	Action  string     `json:"action"` // create | update | delete | patch (default: create)
+	Edits   []fileEdit `json:"edits"`
+}
+
+type fileEdit struct {
+	OldText *string `json:"old_text"`
+	NewText *string `json:"new_text"`
 }
 
 func (t *Tools) commitFiles(ctx context.Context, args map[string]any) (string, error) {
 	p := normalizeProject(t.cfg.GitLab.URL, getString(args, "project"))
 	branch := getString(args, "branch")
 	msg := getString(args, "commit_message")
+	if strings.TrimSpace(branch) == "" || strings.TrimSpace(msg) == "" {
+		return "", errors.New("branch and commit_message must be non-empty strings")
+	}
 	var files []fileAction
 	if err := json.Unmarshal([]byte(getString(args, "files_json")), &files); err != nil {
-		return "", fmt.Errorf("files_json must be a JSON array of {\"path\":..., \"content\":..., \"action\":create|update|delete}: %w", err)
+		return "", fmt.Errorf("files_json must be a JSON array of file actions (create, update, delete, or patch): %w", err)
 	}
 	if len(files) == 0 {
 		return "", errors.New("files_json contained no files")
 	}
-	var actions []*gitlab.CommitActionOptions
+	// Validate every entry before reading files or sending the atomic commit.
+	seen := map[string]bool{}
 	for _, f := range files {
 		if f.Path == "" {
 			return "", errors.New("file entry missing path")
 		}
+		if seen[f.Path] {
+			return "", fmt.Errorf("duplicate file path %q; combine changes into one entry", f.Path)
+		}
+		seen[f.Path] = true
+		if f.Action == "patch" {
+			if !t.pol.Allowed(policy.GetFile, p) {
+				return "", fmt.Errorf("patch requires action %q for project %q", policy.GetFile, p)
+			}
+			if f.Content != nil || len(f.Edits) == 0 {
+				return "", fmt.Errorf("patch for %q requires non-empty edits and no content", f.Path)
+			}
+			for i, edit := range f.Edits {
+				if edit.OldText == nil || *edit.OldText == "" || edit.NewText == nil {
+					return "", fmt.Errorf("patch for %q edit %d requires non-empty old_text and a string new_text", f.Path, i)
+				}
+			}
+		} else {
+			if f.Edits != nil {
+				return "", fmt.Errorf("edits for %q require action patch", f.Path)
+			}
+			switch f.Action {
+			case "", "create", "update", "delete":
+			default:
+				return "", fmt.Errorf("unknown file action %q", f.Action)
+			}
+		}
+	}
+	var actions []*gitlab.CommitActionOptions
+	for _, f := range files {
 		ca := &gitlab.CommitActionOptions{FilePath: ptr(f.Path)}
+		content := ""
+		if f.Content != nil {
+			content = *f.Content
+		}
 		switch f.Action {
 		case "", "create":
 			ca.Action = ptr(gitlab.FileCreate)
-			ca.Content = ptr(f.Content)
+			ca.Content = ptr(content)
 		case "update":
 			ca.Action = ptr(gitlab.FileUpdate)
-			ca.Content = ptr(f.Content)
+			ca.Content = ptr(content)
 		case "delete":
 			ca.Action = ptr(gitlab.FileDelete)
-		default:
-			return "", fmt.Errorf("unknown file action %q", f.Action)
+		case "patch":
+			file, _, err := t.gl.RepositoryFiles.GetFile(p, f.Path, &gitlab.GetFileOptions{Ref: ptr(branch)}, gitlab.WithContext(ctx))
+			if err != nil {
+				return "", fmt.Errorf("read patch file %q: %w", f.Path, err)
+			}
+			if file.LastCommitID == "" {
+				return "", fmt.Errorf("patch file %q has no last_commit_id; cannot guard against concurrent changes", f.Path)
+			}
+			raw, err := base64.StdEncoding.DecodeString(file.Content)
+			if err != nil {
+				return "", fmt.Errorf("decode patch file %q: %w", f.Path, err)
+			}
+			if len(raw) > maxRawFileBytes {
+				return "", fmt.Errorf("patch file %q exceeds %d bytes", f.Path, maxRawFileBytes)
+			}
+			if !utf8.Valid(raw) {
+				return "", fmt.Errorf("patch file %q must contain valid UTF-8 text", f.Path)
+			}
+			content = string(raw)
+			for i, edit := range f.Edits {
+				if first := strings.Index(content, *edit.OldText); first < 0 || first != strings.LastIndex(content, *edit.OldText) {
+					return "", fmt.Errorf("patch for %q edit %d: old_text must match exactly once (missing or ambiguous)", f.Path, i)
+				}
+				content = strings.Replace(content, *edit.OldText, *edit.NewText, 1)
+			}
+			ca.Action = ptr(gitlab.FileUpdate)
+			ca.Content = ptr(content)
+			ca.LastCommitID = ptr(file.LastCommitID)
 		}
 		actions = append(actions, ca)
 	}
