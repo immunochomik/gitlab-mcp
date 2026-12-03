@@ -54,6 +54,8 @@ projects:
       # - create_pipeline
       # Uncomment to allow starting existing manual CI jobs in this group:
       # - play_job
+      # Uncomment to allow retrying existing CI jobs in this group:
+      # - retry_job
     # deny: []
 
 # Redaction settings (get_job_log output)

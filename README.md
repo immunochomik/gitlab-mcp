@@ -23,7 +23,7 @@ Writes (optional):
 - `create_branch`, `commit_files`
 
 Pipelines / jobs:
-- `list_pipelines`, `create_pipeline` (optional write), `get_pipeline`, `list_pipeline_jobs`, `get_job`, `play_job` (optional write), `get_job_log`, `get_trivy_report`
+- `list_pipelines`, `create_pipeline` (optional write), `get_pipeline`, `list_pipeline_jobs`, `get_job`, `play_job` (optional write), `retry_job` (optional write), `get_job_log`, `get_trivy_report`
 
 Anything not listed (merge, approve, close, delete, etc.) **is not registered** — the policy layer doesn't need to be consulted; it can't be called.
 
@@ -121,6 +121,15 @@ All logs pass through the redactor before returned to the agent.
   Add `play_job` to a project's `allow` list or `defaults.allow` to enable it.
   Variable arguments are redacted in audit logs. GitLab enforces whether the job
   can be played and the caller's permissions.
+- `retry_job` — retries an existing CI job using GitLab's
+  [Jobs API](https://docs.gitlab.com/api/jobs/#retry-a-job)
+  (`POST /projects/:id/jobs/:job_id/retry`). Requires `project` and a positive
+  integer `job_id`, for example `{"project":"group/repo","job_id":987}`.
+  Returns the new attempt's job ID, exact name, stage, status, URL, ref, and
+  pipeline metadata. Use the returned job ID to monitor the new attempt.
+  Add `retry_job` to a project's `allow` list or `defaults.allow` to enable it,
+  then restart the server. GitLab enforces job retry eligibility and the caller's
+  permissions.
 - `list_pipelines` — accepts `page` (default 1), `limit` (default 20, maximum
   100), `status`, `ref`, and `created_after`, `created_before`, `updated_after`,
   `updated_before` as RFC3339 timestamps (e.g. `2026-09-01T00:00:00Z`). Increment
@@ -224,7 +233,7 @@ go build -o gitlab-mcp ./main.go
 Start the server:
 ```bash
 ./gitlab-mcp --config ~/.config/gitlab-mcp/config.yaml
-# logs: gitlab-mcp 0.8.0 listening on 127.0.0.1:8787 (streamable HTTP)
+# logs: gitlab-mcp 0.9.0 listening on 127.0.0.1:8787 (streamable HTTP)
 ```
 
 Then configure the agent harness to connect at `http://127.0.0.1:8787/mcp`.

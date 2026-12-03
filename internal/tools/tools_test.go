@@ -51,6 +51,7 @@ func TestToolSchemasExposeNewArguments(t *testing.T) {
 		{policy.CreatePipeline, []string{"project", "ref", "variables_json"}},
 		{policy.GetJob, []string{"project", "job_id"}},
 		{policy.PlayJob, []string{"project", "job_id", "variables_json"}},
+		{policy.RetryJob, []string{"project", "job_id"}},
 		{policy.ListPipelineJobs, []string{"scope", "include_retried", "include_bridges", "follow_downstream", "max_depth", "page", "limit"}},
 		{policy.GetJobLog, []string{"offset", "limit"}},
 		{policy.CreateMRNote, []string{"project", "mr_iid", "body"}},

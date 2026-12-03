@@ -253,6 +253,9 @@ func (t *Tools) handlerSpecs() []handlerSpec {
 			mcp.WithString("project", mcp.Required()), mcp.WithNumber("job_id", mcp.Required()),
 			mcp.WithString("variables_json", mcp.Description(`Optional JSON array of {"key":"NAME","value":"text"} to supply to the manual job`)),
 		}, fn: t.playJob},
+		{name: policy.RetryJob, proj: true, desc: "Retry an existing CI job by ID. Returns the new job attempt; GitLab enforces whether the job can be retried.", opts: []mcp.ToolOption{
+			mcp.WithString("project", mcp.Required()), mcp.WithNumber("job_id", mcp.Required()),
+		}, fn: t.retryJob},
 		{name: policy.GetJobLog, proj: true, desc: "Get a byte range of a job log (secrets redacted per server config)", opts: []mcp.ToolOption{
 			mcp.WithString("project", mcp.Required()), mcp.WithNumber("job_id", mcp.Required()),
 			mcp.WithNumber("offset", mcp.Description("Zero-based raw byte offset (default 0)")),
@@ -887,6 +890,22 @@ func (t *Tools) playJob(ctx context.Context, args map[string]any) (string, error
 		opts.JobVariablesAttributes = &variables
 	}
 	job, _, err := t.gl.Jobs.PlayJob(p, id, opts, gitlab.WithContext(ctx))
+	if err != nil {
+		return "", err
+	}
+	return jobJSON(p, job), nil
+}
+
+func (t *Tools) retryJob(ctx context.Context, args map[string]any) (string, error) {
+	p := normalizeProject(t.cfg.GitLab.URL, getString(args, "project"))
+	id := getInt(args, "job_id")
+	if id <= 0 {
+		return "", errors.New("job_id must be a positive integer")
+	}
+	if value, ok := args["job_id"].(float64); ok && value != float64(id) {
+		return "", errors.New("job_id must be a positive integer")
+	}
+	job, _, err := t.gl.Jobs.RetryJob(p, id, gitlab.WithContext(ctx))
 	if err != nil {
 		return "", err
 	}
