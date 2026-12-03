@@ -7,6 +7,12 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- Policy-controlled `list_mr_discussions` with all discussion pages, notes,
+  resolution status, and inline code positions.
+- Policy-controlled `reply_to_mr_discussion` for replies within existing MR threads.
+
 ## [0.9.0] - 2026-12-03
 
 ### Added

@@ -17,7 +17,7 @@ Projects, branches, files:
 - `list_projects`, `get_project`, `list_branches`, `get_file`, `list_tree`
 
 Merge requests:
-- `search_mrs`, `get_mr`, `list_mr_notes`, `create_mr_note`, `get_mr_changes`, `create_mr`, `update_mr` (never merges)
+- `search_mrs`, `get_mr`, `list_mr_notes`, `create_mr_note`, `list_mr_discussions`, `reply_to_mr_discussion`, `get_mr_changes`, `create_mr`, `update_mr` (never merges)
 
 Writes (optional):
 - `create_branch`, `commit_files`
@@ -186,6 +186,20 @@ All logs pass through the redactor before returned to the agent.
 - `create_branch` — if `ref` omitted, uses the project's default branch.
 - `create_mr` — requires `title` and `source_branch`; `target_branch` picks the project's default branch if absent. This only *creates* the MR; there is no way to merge (by design).
 - `create_mr_note` — posts a general MR comment using `project`, `mr_iid`, and `body`. Add it to a project's `allow` list to enable it; it does not create a comment on a specific diff line.
+- `list_mr_discussions` — accepts `project` and `mr_iid`, fetching all pages of
+  discussions. Returns an array with each discussion's `id`, `resolvable`,
+  `resolved`, and `notes` (each note's `id`, author username, and `body`). A thread
+  is resolved when all its resolvable notes are resolved. Inline threads include
+  `position` with `new_path`, `new_line`, and `old_line`; unavailable lines are
+  `null`. Position comes from the first note with a position. General comments
+  omit `position` and have both resolution flags set to false.
+- `reply_to_mr_discussion` — accepts `project`, `mr_iid`, `discussion_id`, and
+  `body`, posting a reply inside that existing thread. Returns the new note's
+  `id`, author username, and `body`. Use an ID from `list_mr_discussions` to reply
+  next to the original comment, including an inline code comment. Enable
+  `list_mr_discussions` and `reply_to_mr_discussion` separately in `defaults.allow`
+  or a matching project's `allow` list, then restart the server. Existing configs
+  are not modified by updating the binary or example config.
 - `update_mr` — changes an MR's `title` or `description` using `project` and `mr_iid`. At least one field is required; an empty `description` clears it. Add `update_mr` to `defaults.allow` or a project's `allow` list to enable it.
 
 ### Run a manual CVE scan

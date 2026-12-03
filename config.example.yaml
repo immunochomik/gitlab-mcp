@@ -28,6 +28,7 @@ defaults:
     - search_mrs
     - get_mr
     - list_mr_notes
+    - list_mr_discussions
     - get_mr_changes
     - create_mr
     - create_branch
@@ -49,6 +50,7 @@ projects:
     allow:
       - create_mr
       - create_mr_note
+      - reply_to_mr_discussion
       - update_mr
       # Uncomment to allow starting CI pipelines in this group:
       # - create_pipeline

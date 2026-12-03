@@ -16,35 +16,37 @@ import (
 
 // Catalog is the closed set of actions that can be exposed as MCP tools.
 const (
-	ListProjects     = "list_projects"
-	GetProject       = "get_project"
-	ListBranches     = "list_branches"
-	GetFile          = "get_file"
-	ListTree         = "list_tree"
-	SearchMRs        = "search_mrs"
-	GetMR            = "get_mr"
-	ListMRNotes      = "list_mr_notes"
-	CreateMRNote     = "create_mr_note"
-	GetMRChanges     = "get_mr_changes"
-	CreateMR         = "create_mr"
-	UpdateMR         = "update_mr"
-	CreateBranch     = "create_branch"
-	CommitFiles      = "commit_files"
-	ListPipelines    = "list_pipelines"
-	CreatePipeline   = "create_pipeline"
-	GetPipeline      = "get_pipeline"
-	ListPipelineJobs = "list_pipeline_jobs"
-	GetJob           = "get_job"
-	PlayJob          = "play_job"
-	RetryJob         = "retry_job"
-	GetJobLog        = "get_job_log"
-	GetTrivyReport   = "get_trivy_report"
+	ListProjects        = "list_projects"
+	GetProject          = "get_project"
+	ListBranches        = "list_branches"
+	GetFile             = "get_file"
+	ListTree            = "list_tree"
+	SearchMRs           = "search_mrs"
+	GetMR               = "get_mr"
+	ListMRNotes         = "list_mr_notes"
+	CreateMRNote        = "create_mr_note"
+	ListMRDiscussions   = "list_mr_discussions"
+	ReplyToMRDiscussion = "reply_to_mr_discussion"
+	GetMRChanges        = "get_mr_changes"
+	CreateMR            = "create_mr"
+	UpdateMR            = "update_mr"
+	CreateBranch        = "create_branch"
+	CommitFiles         = "commit_files"
+	ListPipelines       = "list_pipelines"
+	CreatePipeline      = "create_pipeline"
+	GetPipeline         = "get_pipeline"
+	ListPipelineJobs    = "list_pipeline_jobs"
+	GetJob              = "get_job"
+	PlayJob             = "play_job"
+	RetryJob            = "retry_job"
+	GetJobLog           = "get_job_log"
+	GetTrivyReport      = "get_trivy_report"
 )
 
 // All is the full action catalog.
 var All = []string{
 	ListProjects, GetProject, ListBranches, GetFile, ListTree,
-	SearchMRs, GetMR, ListMRNotes, CreateMRNote, GetMRChanges, CreateMR, UpdateMR,
+	SearchMRs, GetMR, ListMRNotes, CreateMRNote, ListMRDiscussions, ReplyToMRDiscussion, GetMRChanges, CreateMR, UpdateMR,
 	CreateBranch, CommitFiles,
 	ListPipelines, CreatePipeline, GetPipeline, ListPipelineJobs, GetJob, PlayJob, RetryJob, GetJobLog, GetTrivyReport,
 }
