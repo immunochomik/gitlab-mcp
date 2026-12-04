@@ -23,7 +23,7 @@ Writes (optional):
 - `create_branch`, `commit_files`
 
 Pipelines / jobs:
-- `list_pipelines`, `create_pipeline` (optional write), `get_pipeline`, `list_pipeline_jobs`, `get_job`, `play_job` (optional write), `retry_job` (optional write), `get_job_log`, `get_trivy_report`
+- `list_pipelines`, `create_pipeline` (optional write), `get_pipeline`, `list_pipeline_jobs`, `list_project_jobs`, `get_job`, `play_job` (optional write), `retry_job` (optional write), `cancel_job` (optional write), `get_job_log`, `download_job_artifacts` (optional raw download), `get_trivy_report`
 
 Anything not listed (merge, approve, close, delete, etc.) **is not registered** — the policy layer doesn't need to be consulted; it can't be called.
 
@@ -137,8 +137,49 @@ All logs pass through the redactor before returned to the agent.
   end. The response remains an array of pipeline summaries.
 - `get_job` — accepts `project` and `job_id`, returning the exact name, stage,
   status, URL, ref, and pipeline ID/metadata without searching pipeline IDs.
+  Also returns `duration` and `queued_duration` in seconds, `created_at`,
+  `started_at`, `finished_at`, and `artifacts_file` (filename and size in bytes).
+  Missing timestamps are `null`; duration values follow GitLab's response and
+  should be compared on completed jobs.
   Existing configurations must add `get_job` to `defaults.allow` or a project's
   `allow` list to permit it.
+- `list_project_jobs` — lists jobs across all project pipelines using
+  [GitLab's project Jobs API](https://docs.gitlab.com/api/jobs/#list-all-jobs-for-a-project).
+  Accepts `project`, `scope` (an array of statuses), `page` (default 1), and
+  `limit` (jobs scanned per page, default 20, maximum 100). Optional `name`
+  matches an exact job name, `search` matches a case-insensitive substring of
+  its name, and `ref` matches an exact branch or tag. These three filters apply
+  locally to each page; GitLab applies `scope`. Returns
+  `{"jobs":[...],"page":1,"next_page":2,"scanned_jobs":20}`. Jobs include the
+  same timing, ref, pipeline, and artifact metadata as `get_job`, newest first.
+  **Follow `next_page` until it is 0, even when `jobs` is empty**, to search older
+  runs. Project job listings include retried attempts; `include_retried` is a
+  pipeline-listing option only. For master's normal lint time, use
+  `{"project":"group/repo","name":"lint","ref":"master","scope":["success"],"limit":100}`,
+  then compare returned `duration` values with a feature branch's completed job.
+  Add `list_project_jobs` to your allow list to enable it.
+- `cancel_job` — accepts `project` and a positive integer `job_id`, calling
+  `POST /projects/:id/jobs/:job_id/cancel`. Returns the job's status, URL,
+  timing, and pipeline metadata. Add `cancel_job` to a project's `allow` list
+  or `defaults.allow` to enable cancellation. GitLab enforces eligibility and
+  permissions; the returned status may reflect cancellation still in progress.
+- `download_job_artifacts` — accepts `project` and a positive integer `job_id`.
+  Downloads the job's artifact ZIP archive, or a single file when
+  `artifact_path` is supplied, using the
+  [Job Artifacts API](https://docs.gitlab.com/api/job_artifacts/).
+  Returns `filename`, `content_type`, `encoding: "base64"`, `data_base64`,
+  `offset`, `returned_bytes`, and `total_bytes`. Optional `offset` defaults to
+  0; `limit` defaults to 262144 bytes and is capped there. Follow `next_offset`
+  with the same project, job, and artifact path until absent. Decode each
+  chunk separately and concatenate the decoded bytes in offset order to
+  reconstruct the file; no files are written on the server. Each call streams
+  the download again while retaining only the requested chunk, with a 100 MiB
+  download cap. An offset beyond the file size returns an error. For one report,
+  use `{"project":"group/repo","job_id":987,"artifact_path":"reports/lint.json"}`.
+  **Artifact bytes are returned unmodified and are not redacted**; enable
+  `download_job_artifacts` separately in your allow list. Use `get_trivy_report`
+  for redacted Trivy report text. Expired or missing artifacts return GitLab's
+  error. Restart the server after updating your configuration.
 - `list_pipeline_jobs` — accepts `scope` (an array of job statuses),
   `include_retried`, `page`, and `limit`. Set `include_bridges` to include trigger
   jobs and downstream pipeline metadata. Set `follow_downstream` to recursively
@@ -247,7 +288,7 @@ go build -o gitlab-mcp ./main.go
 Start the server:
 ```bash
 ./gitlab-mcp --config ~/.config/gitlab-mcp/config.yaml
-# logs: gitlab-mcp 0.10.0 listening on 127.0.0.1:8787 (streamable HTTP)
+# logs: gitlab-mcp 0.11.0 listening on 127.0.0.1:8787 (streamable HTTP)
 ```
 
 Then configure the agent harness to connect at `http://127.0.0.1:8787/mcp`.

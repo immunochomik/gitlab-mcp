@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0] - 2026-12-04
+
+### Added
+
+- Policy-controlled `list_project_jobs` with pagination, status filters, and
+  local filtering by exact name, name substring, and branch or tag.
+- Job duration, queue duration, timestamps, and artifact archive metadata in
+  project job listings and job detail responses, for comparing CI runs.
+- Policy-controlled `cancel_job` to cancel an existing CI job by ID.
+- Policy-controlled `download_job_artifacts` for complete archives or individual
+  files, returned as base64 byte chunks with bounded memory and download size.
+
 ## [0.10.0] - 2026-12-03
 
 ### Added
@@ -97,6 +109,7 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   audit logging, repository and merge-request tools, pipeline and job tools,
   and HTTP and stdio transports.
 
+[0.11.0]: https://github.com/immunochomik/gitlab-mcp/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/immunochomik/gitlab-mcp/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/immunochomik/gitlab-mcp/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/immunochomik/gitlab-mcp/compare/v0.7.0...v0.8.0

@@ -36,6 +36,7 @@ defaults:
     - list_pipelines
     - get_pipeline
     - list_pipeline_jobs
+    - list_project_jobs
     - get_job
     - get_job_log
     - get_trivy_report
@@ -58,6 +59,10 @@ projects:
       # - play_job
       # Uncomment to allow retrying existing CI jobs in this group:
       # - retry_job
+      # Uncomment to allow canceling existing CI jobs in this group:
+      # - cancel_job
+      # Uncomment to allow downloading raw job artifacts (not redacted):
+      # - download_job_artifacts
     # deny: []
 
 # Redaction settings (get_job_log output)

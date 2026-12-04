@@ -248,9 +248,27 @@ func (t *Tools) handlerSpecs() []handlerSpec {
 			mcp.WithNumber("max_depth", mcp.Description("Maximum downstream traversal depth (default 5, maximum 10)")),
 			mcp.WithNumber("page"), mcp.WithNumber("limit"),
 		}, fn: t.listPipelineJobs},
-		{name: policy.GetJob, proj: true, desc: "Get a job by ID, including its exact name, stage, status, ref, and pipeline metadata", opts: []mcp.ToolOption{
+		{name: policy.GetJob, proj: true, desc: "Get a job by ID, including exact name, stage, status, ref, pipeline metadata, duration in seconds, timestamps, and artifact archive metadata", opts: []mcp.ToolOption{
 			mcp.WithString("project", mcp.Required()), mcp.WithNumber("job_id", mcp.Required()),
 		}, fn: t.getJob},
+		{name: policy.ListProjectJobs, proj: true, desc: "List/search project jobs, newest first, with duration and timestamps. Name, search, and ref filters apply locally to each GitLab page; follow next_page even when jobs is empty.", opts: []mcp.ToolOption{
+			mcp.WithString("project", mcp.Required()),
+			mcp.WithString("name", mcp.Description("Exact job name")),
+			mcp.WithString("search", mcp.Description("Case-insensitive substring of the job name")),
+			mcp.WithString("ref", mcp.Description("Exact branch or tag name")),
+			mcp.WithArray("scope", mcp.WithStringEnumItems([]string{"created", "waiting_for_resource", "preparing", "pending", "running", "success", "failed", "canceled", "skipped", "manual", "scheduled"})),
+			mcp.WithNumber("page", mcp.Description("GitLab page number (default 1)")),
+			mcp.WithNumber("limit", mcp.Description("Jobs scanned per page (default 20, maximum 100)")),
+		}, fn: t.listProjectJobs},
+		{name: policy.CancelJob, proj: true, desc: "Cancel a job by ID. GitLab enforces cancellation eligibility and permissions.", opts: []mcp.ToolOption{
+			mcp.WithString("project", mcp.Required()), mcp.WithNumber("job_id", mcp.Required()),
+		}, fn: t.cancelJob},
+		{name: policy.DownloadJobArtifacts, proj: true, desc: "Download raw job artifacts as base64 chunks (unredacted). Omit artifact_path for the ZIP archive, or supply a file path within it. Decode each chunk and concatenate in offset order; follow next_offset. Maximum download 100 MiB.", opts: []mcp.ToolOption{
+			mcp.WithString("project", mcp.Required()), mcp.WithNumber("job_id", mcp.Required()),
+			mcp.WithString("artifact_path", mcp.Description("Optional relative path of a single file inside the artifact archive")),
+			mcp.WithNumber("offset", mcp.Description("Byte offset (default 0)")),
+			mcp.WithNumber("limit", mcp.Description("Bytes returned per chunk (default and maximum 262144)")),
+		}, fn: t.downloadJobArtifacts},
 		{name: policy.PlayJob, proj: true, desc: "Start an existing manual job selected by job ID. Use list_pipeline_jobs with scope manual to find it; CI rules must have included the job in the pipeline.", opts: []mcp.ToolOption{
 			mcp.WithString("project", mcp.Required()), mcp.WithNumber("job_id", mcp.Required()),
 			mcp.WithString("variables_json", mcp.Description(`Optional JSON array of {"key":"NAME","value":"text"} to supply to the manual job`)),
@@ -915,17 +933,7 @@ func (t *Tools) retryJob(ctx context.Context, args map[string]any) (string, erro
 }
 
 func jobJSON(project string, job *gitlab.Job) string {
-	return toJSON(struct {
-		jobSummary
-		Ref      string          `json:"ref"`
-		Pipeline pipelineSummary `json:"pipeline"`
-	}{
-		jobSummary: jobSummary{ID: job.ID, Name: job.Name, Stage: job.Stage, Status: job.Status,
-			WebURL: job.WebURL, Project: project, PipelineID: job.Pipeline.ID},
-		Ref: job.Ref,
-		Pipeline: pipelineSummary{ID: job.Pipeline.ID, ProjectID: job.Pipeline.ProjectID,
-			Status: job.Pipeline.Status, Ref: job.Pipeline.Ref, SHA: job.Pipeline.Sha},
-	})
+	return toJSON(jobDetail(project, job))
 }
 
 func (t *Tools) listPipelineJobs(ctx context.Context, args map[string]any) (string, error) {
