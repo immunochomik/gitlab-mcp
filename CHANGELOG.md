@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.10.0] - 2026-12-03
 
 ### Added
 
@@ -97,7 +97,7 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   audit logging, repository and merge-request tools, pipeline and job tools,
   and HTTP and stdio transports.
 
-[Unreleased]: https://github.com/immunochomik/gitlab-mcp/compare/v0.9.0...HEAD
+[0.10.0]: https://github.com/immunochomik/gitlab-mcp/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/immunochomik/gitlab-mcp/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/immunochomik/gitlab-mcp/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/immunochomik/gitlab-mcp/compare/v0.6.0...v0.7.0
