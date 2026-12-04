@@ -17,6 +17,8 @@ import (
 // Catalog is the closed set of actions that can be exposed as MCP tools.
 const (
 	ListProjects         = "list_projects"
+	ListEvents           = "list_events"
+	ListProjectEvents    = "list_project_events"
 	GetProject           = "get_project"
 	ListBranches         = "list_branches"
 	GetFile              = "get_file"
@@ -48,7 +50,7 @@ const (
 
 // All is the full action catalog.
 var All = []string{
-	ListProjects, GetProject, ListBranches, GetFile, ListTree,
+	ListProjects, ListEvents, ListProjectEvents, GetProject, ListBranches, GetFile, ListTree,
 	SearchMRs, GetMR, ListMRNotes, CreateMRNote, ListMRDiscussions, ReplyToMRDiscussion, GetMRChanges, CreateMR, UpdateMR,
 	CreateBranch, CommitFiles,
 	ListPipelines, CreatePipeline, GetPipeline, ListPipelineJobs, ListProjectJobs, CancelJob, DownloadJobArtifacts, GetJob, PlayJob, RetryJob, GetJobLog, GetTrivyReport,

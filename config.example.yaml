@@ -21,6 +21,8 @@ server:
 defaults:
   allow:
     - list_projects
+    - list_events
+    - list_project_events
     - get_project
     - list_branches
     - get_file

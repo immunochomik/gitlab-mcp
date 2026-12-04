@@ -203,6 +203,8 @@ type handlerSpec struct {
 func (t *Tools) handlerSpecs() []handlerSpec {
 	return []handlerSpec{
 		{name: policy.ListProjects, proj: false, desc: "List GitLab projects permitted by server config (glob patterns)", fn: t.listProjects},
+		{name: policy.ListEvents, desc: "List the authenticated user's GitLab activity feed, filtered to projects permitting list_events. Follow next_page even when events is empty.", opts: eventToolOptions(false), fn: t.listEvents},
+		{name: policy.ListProjectEvents, proj: true, desc: "List a project's visible GitLab activity events. Follow next_page to browse older activity.", opts: eventToolOptions(true), fn: t.listProjectEvents},
 		{name: policy.GetProject, proj: true, desc: "Get project metadata", opts: []mcp.ToolOption{mcp.WithString("project", mcp.Required())}, fn: t.getProject},
 		{name: policy.ListBranches, proj: true, desc: "List branches (optionally filtered)", opts: []mcp.ToolOption{mcp.WithString("project", mcp.Required()), mcp.WithString("search"), mcp.WithNumber("limit")}, fn: t.listBranches},
 		{name: policy.GetFile, proj: true, desc: "Read a file from the repo at a ref", opts: []mcp.ToolOption{mcp.WithString("project", mcp.Required()), mcp.WithString("path", mcp.Required()), mcp.WithString("ref")}, fn: t.getFile},

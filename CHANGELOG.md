@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0] - 2026-12-04
+
+### Added
+
+- `list_events` for the authenticated user's GitLab activity feed, with
+  per-event project policy filtering and cached project resolution per call.
+- Policy-controlled `list_project_events` for a project's visible activity.
+- Activity pagination, action and target filters, date ranges, sort order,
+  and optional user-feed scope, using the server's configured credentials.
+
 ## [0.11.0] - 2026-12-04
 
 ### Added
@@ -109,6 +119,7 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   audit logging, repository and merge-request tools, pipeline and job tools,
   and HTTP and stdio transports.
 
+[0.12.0]: https://github.com/immunochomik/gitlab-mcp/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/immunochomik/gitlab-mcp/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/immunochomik/gitlab-mcp/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/immunochomik/gitlab-mcp/compare/v0.8.0...v0.9.0

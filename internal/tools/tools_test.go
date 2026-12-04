@@ -47,6 +47,8 @@ func TestToolSchemasExposeNewArguments(t *testing.T) {
 		name string
 		want []string
 	}{
+		{policy.ListEvents, []string{"page", "limit", "action", "target_type", "after", "before", "sort", "scope"}},
+		{policy.ListProjectEvents, []string{"project", "page", "limit", "action", "target_type", "after", "before", "sort"}},
 		{policy.ListPipelines, []string{"page", "limit", "created_after", "created_before", "updated_after", "updated_before"}},
 		{policy.CreatePipeline, []string{"project", "ref", "variables_json"}},
 		{policy.GetJob, []string{"project", "job_id"}},

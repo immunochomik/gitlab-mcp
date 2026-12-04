@@ -16,6 +16,9 @@ A Go MCP server that exposes a **fixed, explicit set of GitLab actions** per pro
 Projects, branches, files:
 - `list_projects`, `get_project`, `list_branches`, `get_file`, `list_tree`
 
+Activity:
+- `list_events`, `list_project_events`
+
 Merge requests:
 - `search_mrs`, `get_mr`, `list_mr_notes`, `create_mr_note`, `list_mr_discussions`, `reply_to_mr_discussion`, `get_mr_changes`, `create_mr`, `update_mr` (never merges)
 
@@ -101,6 +104,30 @@ All logs pass through the redactor before returned to the agent.
 
 ## Tools details
 
+- `list_events` — reads the authenticated user's activity feed through
+  `GET /events`, using the server's configured credentials. For example,
+  `{"after":"2026-12-01","before":"2026-12-04","limit":100}`.
+  Add `list_events` to `defaults.allow` or matching projects' `allow` lists.
+  Each event's project ID is resolved to its current path and checked against
+  that permission; denied, unconfigured, inaccessible, deleted, and projectless
+  events are omitted. Project lookups are cached within each call.
+  Optional `scope: "all"` includes all activity across the user's projects,
+  still subject to the same policy checks.
+- `list_project_events` — reads a project's visible activity through
+  `GET /projects/:id/events`. Requires `project` and the separate
+  `list_project_events` permission for that project.
+  Both activity tools accept `action`, `target_type`, `after` and `before`
+  (dates in `YYYY-MM-DD` format), `sort` (`asc` or `desc`, default `desc`),
+  `page` (default 1), and `limit` (default 20, maximum 100).
+  Responses contain `events`, `page`, `next_page`, and `scanned_events`.
+  **Follow `next_page` until 0, even when `events` is empty**: the user feed
+  filters each upstream page through project policy. Event fields include
+  author, timestamp, action, target, and push or note details when supplied.
+  [GitLab's Events API](https://docs.gitlab.com/api/events/) has retention and
+  coverage limits: the user feed omits merge-request and epic events, some MR
+  notes are unsupported, and bulk pushes contain limited commit details.
+  The user feed requires a token with `read_user` or `api` scope.
+  Restart the server after adding permissions to an existing configuration.
 - `create_pipeline` — starts a pipeline using GitLab's
   [Pipelines API](https://docs.gitlab.com/api/pipelines/#create-a-new-pipeline)
   (`POST /projects/:id/pipeline`). Requires `project` and `ref` (a branch or tag).
@@ -288,7 +315,7 @@ go build -o gitlab-mcp ./main.go
 Start the server:
 ```bash
 ./gitlab-mcp --config ~/.config/gitlab-mcp/config.yaml
-# logs: gitlab-mcp 0.11.0 listening on 127.0.0.1:8787 (streamable HTTP)
+# logs: gitlab-mcp 0.12.0 listening on 127.0.0.1:8787 (streamable HTTP)
 ```
 
 Then configure the agent harness to connect at `http://127.0.0.1:8787/mcp`.
