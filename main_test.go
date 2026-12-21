@@ -1,13 +1,18 @@
 package main
 
 import (
+	"context"
+	"encoding/hex"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"gitlab-mcp/internal/config"
 
+	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/mark3labs/mcp-go/server"
 	gitlab "gitlab.com/gitlab-org/api/client-go"
 )
 
@@ -51,3 +56,70 @@ func TestNewGitLabClientUsesBasicAuth(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestLocalHTTP(t *testing.T) {
+	srv := server.NewMCPServer("gitlab-mcp", "test")
+	srv.AddTool(mcp.NewTool("test_tool"), func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return mcp.NewToolResultText("ok"), nil
+	})
+	const password = "test-local-mcp-password"
+	auth, err := newHTTPPassword([]byte(password))
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := mcpHTTPHandler(srv, auth)
+
+	call := func(method, host, origin, session, body string, headers ...string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "http://"+host+"/mcp", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("Mcp-Session-Id", session)
+		req.Header.Set("Origin", origin)
+		for _, header := range headers {
+			req.Header.Add("Authorization", header)
+		}
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		return res
+	}
+	const init = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}`
+	const local = "127.0.0.1:8787"
+	const bearer = "Bearer " + password
+	for _, rejected := range []*httptest.ResponseRecorder{
+		call(http.MethodPost, "external.example:8788", "", "", init, bearer),
+		call(http.MethodPost, local, "https://external.example", "", init, bearer),
+	} {
+		if rejected.Code != http.StatusForbidden {
+			t.Fatalf("expected HTTP 403, got %d: %s", rejected.Code, rejected.Body)
+		}
+	}
+	assertUnauthorized := func(res *httptest.ResponseRecorder) {
+		t.Helper()
+		if res.Code != http.StatusUnauthorized ||
+			res.Header().Get("WWW-Authenticate") != `Bearer realm="gitlab-mcp"` ||
+			res.Header().Get("Mcp-Session-Id") != "" {
+			t.Fatalf("expected a bearer challenge without a session, got HTTP %d: %s", res.Code, res.Body)
+		}
+	}
+	digestAsBearer := "Bearer " + hex.EncodeToString(auth.digest)
+	for _, headers := range [][]string{nil, {"Bearer wrong"}, {"Basic " + password}, {bearer, bearer}, {digestAsBearer}} {
+		assertUnauthorized(call(http.MethodPost, local, "", "", init, headers...))
+	}
+	res := call(http.MethodPost, local, "", "", init, bearer)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "gitlab-mcp") {
+		t.Fatalf("initialize returned HTTP %d: %s", res.Code, res.Body)
+	}
+	session := res.Header().Get("Mcp-Session-Id")
+	if session == "" {
+		t.Fatal("expected an MCP session ID")
+	}
+	const listTools = `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`
+	assertUnauthorized(call(http.MethodPost, local, "", session, listTools))
+	assertUnauthorized(call(http.MethodGet, local, "", session, ""))
+	assertUnauthorized(call(http.MethodDelete, local, "", session, ""))
+	res = call(http.MethodPost, local, "", session, listTools, "bearer "+password)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "test_tool") {
+		t.Fatalf("tools/list returned HTTP %d: %s", res.Code, res.Body)
+	}
+}

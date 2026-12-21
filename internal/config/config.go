@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -144,7 +145,19 @@ func (c *Config) BasicAuth() (bool, string, string, error) {
 func (c *Config) Token() (string, error) {
 	if c.GitLab.TokenFile != "" {
 		p := ExpandHome(c.GitLab.TokenFile)
-		b, err := os.ReadFile(p)
+		file, err := os.Open(p)
+		if err != nil {
+			return "", fmt.Errorf("open token file: %w", err)
+		}
+		defer file.Close()
+		info, err := file.Stat()
+		if err != nil {
+			return "", fmt.Errorf("stat token file: %w", err)
+		}
+		if !info.Mode().IsRegular() || info.Mode().Perm()&^0600 != 0 {
+			return "", fmt.Errorf("token file must be a regular file with permissions 0600 or stricter")
+		}
+		b, err := io.ReadAll(file)
 		if err != nil {
 			return "", fmt.Errorf("read token file: %w", err)
 		}

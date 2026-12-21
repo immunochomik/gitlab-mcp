@@ -46,14 +46,18 @@ server:
   listen: 127.0.0.1:8787
 ```
 
-**Http transport** (recommended): run as a daemon (launchd/systemd). The token never appears in the agent config; the agent just points at `http://127.0.0.1:8787/mcp`.
+**HTTP transport** requires an interactive startup password and a loopback
+listener. Your MCP client sends the startup password as a bearer token. Keep
+the GitLab API token in the server's environment or in a file with mode
+`0600` or stricter.
 
 **Stdio**: useful if your harness only supports spawning the MCP process; be aware an agent with shell access may read whatever your user can read.
 
 ### HTTP smoke test
 
 With the HTTP server running, test session initialization, tool discovery, and
-an MR search with:
+an MR search after setting `GITLAB_MCP_PASSWORD` in the shell to the password
+you entered at server startup:
 
 ```bash
 ./scripts/mcp-smoke-test.sh
@@ -300,11 +304,17 @@ Both need OS-level containment to fully mitigate.
 
 ## Build & run
 
+Requires Go 1.27.5 or newer.
+
 ```bash
-go build -o gitlab-mcp ./main.go
+go build -o gitlab-mcp .
 ./gitlab-mcp --config ~/.config/gitlab-mcp/config.yaml --version
 ./gitlab-mcp --config ...  # starts the server
 ```
+
+By default, stderr logs show interval and lifetime MCP request and tool-call
+counts once per minute. Pass `-stats-interval 30s` to set the period or
+`-stats-interval 0` to disable periodic logging.
 
 ## Connecting agents
 
@@ -315,22 +325,31 @@ go build -o gitlab-mcp ./main.go
 Start the server:
 ```bash
 ./gitlab-mcp --config ~/.config/gitlab-mcp/config.yaml
-# logs: gitlab-mcp 0.12.0 listening on 127.0.0.1:8787 (streamable HTTP)
+# logs: gitlab-mcp 0.13.0 listening on 127.0.0.1:8787 (streamable HTTP)
 ```
 
-Then configure the agent harness to connect at `http://127.0.0.1:8787/mcp`.
+Choose a long password at the hidden terminal prompt. The server retains a salted
+Argon2id verifier for the process lifetime. Clients connect to
+`http://127.0.0.1:8787/mcp` and send `Authorization: Bearer <password>` on every
+request. Restart the server to change the password. This transport requires an
+interactive terminal.
 
-**Claude Code** (`~/.claude.json` or `.mcp.json` in your project root):
-```json
-{
-  "mcpServers": {
-    "gitlab": {
-      "type": "http",
-      "transport": "http",
-      "url": "http://127.0.0.1:8787/mcp"
-    }
-  }
-}
+For Pi, register the endpoint once:
+
+```sh
+pi mcp add gitlab-local --url http://127.0.0.1:8787/mcp \
+  --bearer-token-env-var GITLAB_MCP_PASSWORD
+```
+
+Start Pi from a separate zsh terminal after entering the same password:
+
+```zsh
+(
+  read -rs 'GITLAB_MCP_PASSWORD?GitLab MCP password: ' || exit 1
+  printf '\n'
+  export GITLAB_MCP_PASSWORD
+  pi
+)
 ```
 
 ### Stdio transport (fallback)
@@ -349,42 +368,16 @@ If your harness only supports stdio, set `server.transport: stdio` in the config
 }
 ```
 
-> ⚠ With stdio the agent spawns the process, so if the agent has shell access and runs as the same OS user, it could read your token file. HTTP + dedicated daemon user is the stronger posture. See Threat model for details.
+> ⚠ With stdio the agent spawns the process, so if the agent has shell access and runs as the same OS user, it could read your token file. See Threat model for details.
 
 ### Agent MCP connection FAQ
 
 **How does an agent find and use tools?** The agent harness (Claude Code / Cursor / etc.) connects to the MCP server. The server responds with a `tools/list` that describes every registered action (name, description, parameters). When you ask the agent to "search MRs in project X," it calls `tools/call` with name `search_mrs` and arguments `{"project": "X"}`. The server executes if policy allows, and returns the result.
 
-**How do I verify the connection works?** With the server running, send a `tools/list` by hand:
-```bash
-curl -s http://127.0.0.1:8787/mcp -H 'Content-Type: application/json' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
-```
-You should see a list of all registered tools.
+**How do I verify the connection works?** Run the [HTTP smoke test](#http-smoke-test).
 
-**Do I need to restart the agent after starting the server?** Usually yes — Claude Code and Cursor read the MCP config on startup. Restart the agent after starting `gitlab-mcp`.
-
-### Optional: macOS launchd
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0">
-  <dict>
-    <key>Label</key><string>dev.gitlab.mcp</string>
-    <key>ProgramArguments</key>
-    <array>
-      <string>/path/to/gitlab-mcp/gitlab-mcp</string>
-      <string>--config</string>
-      <string>/path/to/config.yaml</string>
-    </array>
-    <key>EnvironmentVariables</key>
-    <dict><key>GITLAB_TOKEN</key><string>glpat-xxx</string></dict>
-    <key>KeepAlive</key><true/>
-  </dict>
-</plist>
-```
-
-Put token in `EnvironmentVariables` or have the config use `token_file` with `0600` permissions.
+**Do I need to restart the agent after starting the server?** Relaunch the agent
+with the current password after restarting the HTTP server.
 
 ## Audit
 

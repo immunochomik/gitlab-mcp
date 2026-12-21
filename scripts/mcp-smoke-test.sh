@@ -4,6 +4,7 @@ set -eu
 
 endpoint=${1:-http://127.0.0.1:8787/mcp}
 project=${2:-k8s/eats}
+: "${GITLAB_MCP_PASSWORD:?Set GITLAB_MCP_PASSWORD to the MCP startup password}"
 tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/gitlab-mcp-smoke.XXXXXX")
 trap 'rm -rf "$tmp_dir"' EXIT HUP INT TERM
 
@@ -33,26 +34,17 @@ post() {
 	printf '\n[%s] %s\n' "$step" "$name"
 	printf '  POST %s\n' "$endpoint"
 
+	set -- -X POST "$endpoint" -H 'Content-Type: application/json' \
+		-H 'Accept: application/json, text/event-stream'
 	if [ -n "$session_id" ]; then
-		status=$(curl -sS -D "$headers" -o "$body" -w '%{http_code}' \
-			-X POST "$endpoint" \
-			-H 'Content-Type: application/json' \
-			-H 'Accept: application/json, text/event-stream' \
-			-H "Mcp-Session-Id: $session_id" \
-			-d "$payload") || {
-			printf '  ERROR: curl could not connect to the server.\n' >&2
-			exit 1
-		}
-	else
-		status=$(curl -sS -D "$headers" -o "$body" -w '%{http_code}' \
-			-X POST "$endpoint" \
-			-H 'Content-Type: application/json' \
-			-H 'Accept: application/json, text/event-stream' \
-			-d "$payload") || {
-			printf '  ERROR: curl could not connect to the server.\n' >&2
-			exit 1
-		}
+		set -- "$@" -H "Mcp-Session-Id: $session_id"
 	fi
+	status=$(printf 'Authorization: Bearer %s\n' "$GITLAB_MCP_PASSWORD" |
+		curl -q --noproxy '*' -sS -D "$headers" -o "$body" -w '%{http_code}' \
+			-H @- "$@" -d "$payload") || {
+		printf '  ERROR: curl could not connect to the server.\n' >&2
+		exit 1
+	}
 
 	printf '  HTTP status: %s\n' "$status"
 	show_body "$body"

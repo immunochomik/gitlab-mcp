@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/mark3labs/mcp-go/server"
 
@@ -29,12 +32,17 @@ var version = strings.TrimSpace(versionFile)
 func main() {
 	cfgPath := flag.String("config", "~/.config/gitlab-mcp/config.yaml", "path to config YAML")
 	transport := flag.String("transport", "", "override config server.transport (stdio|http)")
+	statsInterval := flag.Duration("stats-interval", time.Minute, "interval between request counter logs (0 disables logging)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
 	if *showVersion {
 		fmt.Println("gitlab-mcp " + version)
 		return
+	}
+
+	if *statsInterval < 0 {
+		log.Fatal("stats-interval must be zero or positive")
 	}
 
 	cfg, err := config.Load(*cfgPath)
@@ -74,42 +82,78 @@ func main() {
 		log.Fatalf("tools: %v", err)
 	}
 
+	var counters requestCounters
+	hooks := &server.Hooks{}
+	hooks.AddBeforeAny(counters.record)
 	srv := server.NewMCPServer("gitlab-mcp", version,
-		server.WithToolCapabilities(true))
+		server.WithToolCapabilities(true), server.WithHooks(hooks))
 	t.RegisterAll(srv)
 
 	switch cfg.Server.Transport {
 	case "stdio":
-		log.Println("gitlab-mcp starting on stdio")
+		log.Printf("gitlab-mcp %s starting on stdio", version)
+		stop := counters.startLogging(*statsInterval)
+		defer stop()
 		if err := server.ServeStdio(srv); err != nil {
 			log.Fatalf("serve stdio: %v", err)
 		}
 	case "http":
-		mcpHandler := server.NewStreamableHTTPServer(srv,
-			server.WithStreamableHTTPLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
-				Level: slog.LevelInfo,
-			}))),
-		)
-		// wrap with error-logging middleware
-		wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			lrw := &loggingResponseWriter{ResponseWriter: w, status: 200}
-			mcpHandler.ServeHTTP(lrw, r)
-			if lrw.status >= 400 {
-				log.Printf("HTTP %d: %s %s (remote %s)", lrw.status, r.Method, r.URL, r.RemoteAddr)
-			}
-		})
-		httpSrv := &http.Server{
-			Addr:    cfg.Server.Listen,
-			Handler: wrapped,
-		}
-		log.Printf("gitlab-mcp %s listening on %s (streamable HTTP)", version, cfg.Server.Listen)
-		if err := httpSrv.ListenAndServe(); err != nil {
+		if err := serveHTTP(srv, cfg.Server.Listen, &counters, *statsInterval); err != nil {
 			log.Fatalf("serve http: %v", err)
 		}
 	default:
 		log.Fatalf("unknown transport %q", cfg.Server.Transport)
 	}
-	os.Exit(0)
+}
+
+func serveHTTP(srv *server.MCPServer, listen string, counters *requestCounters, statsInterval time.Duration) error {
+	addr, err := netip.ParseAddrPort(listen)
+	if err != nil || !addr.Addr().IsLoopback() {
+		return fmt.Errorf("server.listen must be a numeric loopback address with a port")
+	}
+	auth, err := promptHTTPPassword()
+	if err != nil {
+		return err
+	}
+	httpSrv := &http.Server{
+		Addr:              listen,
+		Handler:           mcpHTTPHandler(srv, auth),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	listener, err := net.Listen("tcp", listen)
+	if err != nil {
+		return err
+	}
+	log.Printf("gitlab-mcp %s listening on %s (streamable HTTP)", version, listener.Addr())
+	stop := counters.startLogging(statsInterval)
+	defer stop()
+	return httpSrv.Serve(listener)
+}
+
+func mcpHTTPHandler(srv *server.MCPServer, auth *httpPassword) http.Handler {
+	mcpHandler := server.NewStreamableHTTPServer(srv,
+		server.WithStreamableHTTPLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
+			Level: slog.LevelInfo,
+		}))),
+	)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.Host)
+		ip, ipErr := netip.ParseAddr(host)
+		if err != nil || ipErr != nil || !ip.IsLoopback() || r.Header.Get("Origin") != "" {
+			http.Error(w, "MCP HTTP endpoint is for local clients", http.StatusForbidden)
+			return
+		}
+		if !auth.allows(w, r) {
+			return
+		}
+		lrw := &loggingResponseWriter{ResponseWriter: w, status: http.StatusOK}
+		mcpHandler.ServeHTTP(lrw, r)
+		if lrw.status >= 400 {
+			log.Printf("HTTP %d: %s /mcp (remote %s)", lrw.status, r.Method, r.RemoteAddr)
+		}
+	})
+	return mux
 }
 
 func newGitLabClient(cfg *config.Config, options ...gitlab.ClientOptionFunc) (*gitlab.Client, error) {
@@ -146,4 +190,12 @@ type loggingResponseWriter struct {
 func (l *loggingResponseWriter) WriteHeader(code int) {
 	l.status = code
 	l.ResponseWriter.WriteHeader(code)
+}
+
+func (l *loggingResponseWriter) Unwrap() http.ResponseWriter {
+	return l.ResponseWriter
+}
+
+func (l *loggingResponseWriter) Flush() {
+	_ = http.NewResponseController(l.ResponseWriter).Flush()
 }
