@@ -351,14 +351,43 @@ Profiles select a tool catalog and use the same HTTP credential. The plain
 
 ### Pi setup
 
-For Pi, register the endpoint once:
+Add the profiles you need to `mcpServers` in `~/.config/mcp/mcp.json`. If you
+previously configured `gitlab-local`, replace that entry with the profiles and
+keep your other MCP entries.
 
-```sh
-pi mcp add gitlab-local --url http://127.0.0.1:8787/mcp \
-  --bearer-token-env-var GITLAB_MCP_PASSWORD
+```json
+{
+  "mcpServers": {
+    "gitlab-mr-author": {
+      "url": "http://127.0.0.1:8787/mcp?profile=mr-author",
+      "auth": "bearer",
+      "bearerTokenEnv": "GITLAB_MCP_PASSWORD",
+      "lifecycle": "eager",
+      "directTools": true
+    },
+    "gitlab-code-review": {
+      "url": "http://127.0.0.1:8787/mcp?profile=code-review",
+      "auth": "bearer",
+      "bearerTokenEnv": "GITLAB_MCP_PASSWORD",
+      "lifecycle": "eager",
+      "directTools": true
+    },
+    "gitlab-ci-debug": {
+      "url": "http://127.0.0.1:8787/mcp?profile=ci-debug",
+      "auth": "bearer",
+      "bearerTokenEnv": "GITLAB_MCP_PASSWORD",
+      "lifecycle": "eager",
+      "directTools": true
+    }
+  }
+}
 ```
 
-Start Pi from a separate zsh terminal after entering the same password:
+`directTools` exposes each tool directly in Pi. Leave `toolPrefix` unset to
+use names such as `gitlab-code-review_get_mr`. Pi loads each configured profile
+at startup with `lifecycle` set to `eager`.
+
+Run this in a separate zsh terminal and enter the same password when prompted.
 
 ```zsh
 (
