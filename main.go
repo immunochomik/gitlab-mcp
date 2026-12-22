@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	_ "embed"
 	"flag"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -86,7 +88,7 @@ func main() {
 	hooks := &server.Hooks{}
 	hooks.AddBeforeAny(counters.record)
 	srv := server.NewMCPServer("gitlab-mcp", version,
-		server.WithToolCapabilities(true), server.WithHooks(hooks))
+		server.WithToolCapabilities(true), server.WithHooks(hooks), server.WithToolFilter(filterProfileTools))
 	t.RegisterAll(srv)
 
 	switch cfg.Server.Transport {
@@ -146,6 +148,18 @@ func mcpHTTPHandler(srv *server.MCPServer, auth *httpPassword) http.Handler {
 		}
 		if !auth.allows(w, r) {
 			return
+		}
+		query, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			http.Error(w, "invalid MCP URL query", http.StatusBadRequest)
+			return
+		}
+		if profiles, ok := query["profile"]; ok {
+			if len(profiles) != 1 || toolProfiles[profiles[0]] == nil {
+				http.Error(w, "profile must be one of mr-author, code-review, or ci-debug", http.StatusBadRequest)
+				return
+			}
+			r = r.WithContext(context.WithValue(r.Context(), toolProfileKey{}, profiles[0]))
 		}
 		lrw := &loggingResponseWriter{ResponseWriter: w, status: http.StatusOK}
 		mcpHandler.ServeHTTP(lrw, r)

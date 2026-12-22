@@ -6,7 +6,7 @@ A Go MCP server that exposes a **fixed, explicit set of GitLab actions** per pro
 
 - **Token not visible to agents.** The token is read from an env var or a file at startup. The agent sees only MCP tool schemas; there is no generic "call the API" tool.
 - **Per-project allow/deny via YAML.** Patterns use `*` as wildcard spanning `/`.
-- **Read-only by default.** Only actions in `defaults.allow` (or project allow) exist as tools.
+- **Explicit permissions.** Project policy controls which available tools can run.
 - **Default-deny for unknown projects.**
 - **Log retedaction.** `get_job_log` is redacted by builtin patterns + optional entropy + custom regexes, so the agent can read CI logs without seeing tokens.
 - **Trivy report extraction.** A dedicated tool downloads the job artifact archive and extracts only files matching `trivy.file_pattern` from the zip.
@@ -325,7 +325,7 @@ counts once per minute. Pass `-stats-interval 30s` to set the period or
 Start the server:
 ```bash
 ./gitlab-mcp --config ~/.config/gitlab-mcp/config.yaml
-# logs: gitlab-mcp 0.13.0 listening on 127.0.0.1:8787 (streamable HTTP)
+# logs: gitlab-mcp 0.14.0 listening on 127.0.0.1:8787 (streamable HTTP)
 ```
 
 Choose a long password at the hidden terminal prompt. The server retains a salted
@@ -333,6 +333,23 @@ Argon2id verifier for the process lifetime. Clients connect to
 `http://127.0.0.1:8787/mcp` and send `Authorization: Bearer <password>` on every
 request. Restart the server to change the password. This transport requires an
 interactive terminal.
+
+### HTTP tool profiles
+
+Configure the agent with one of these URLs to limit its available tools.
+
+| URL | Tools |
+| --- | --- |
+| `http://127.0.0.1:8787/mcp?profile=mr-author` | Browse the repo, create branches, commit files, and create or update MRs |
+| `http://127.0.0.1:8787/mcp?profile=code-review` | Read diffs, notes, discussions, and CI status, and post review comments or replies |
+| `http://127.0.0.1:8787/mcp?profile=ci-debug` | Inspect pipelines, jobs, logs, and reports, and run CI actions or download raw artifacts |
+
+All three share project lookup, file reads, and MR lookup. Project allow/deny
+rules still apply, including to comments, CI actions, and raw artifacts.
+Profiles select a tool catalog and use the same HTTP credential. The plain
+`/mcp` URL and stdio expose the full catalog, including the activity feed tools.
+
+### Pi setup
 
 For Pi, register the endpoint once:
 
@@ -372,7 +389,7 @@ If your harness only supports stdio, set `server.transport: stdio` in the config
 
 ### Agent MCP connection FAQ
 
-**How does an agent find and use tools?** The agent harness (Claude Code / Cursor / etc.) connects to the MCP server. The server responds with a `tools/list` that describes every registered action (name, description, parameters). When you ask the agent to "search MRs in project X," it calls `tools/call` with name `search_mrs` and arguments `{"project": "X"}`. The server executes if policy allows, and returns the result.
+**How does an agent find and use tools?** The agent harness (Claude Code / Cursor / etc.) connects to the MCP server. The server responds with a `tools/list` that describes the tools available on that connection. When you ask the agent to "search MRs in project X," it calls `tools/call` with name `search_mrs` and arguments `{"project": "X"}`. The server executes if policy allows, and returns the result.
 
 **How do I verify the connection works?** Run the [HTTP smoke test](#http-smoke-test).
 
@@ -391,7 +408,8 @@ go test ./internal/... -v
 
 ## Tool catalog and descriptions
 
-Register-all happens even for non-allowed projects; invocation checks policy before executing.
+Available tools are listed independently of project policy. The server checks
+project policy before executing a tool.
 
 ## License
 
