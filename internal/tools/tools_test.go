@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -59,6 +61,7 @@ func TestToolSchemasExposeNewArguments(t *testing.T) {
 		{policy.DownloadJobArtifacts, []string{"project", "job_id", "artifact_path", "offset", "limit"}},
 		{policy.ListPipelineJobs, []string{"scope", "include_retried", "include_bridges", "follow_downstream", "max_depth", "page", "limit"}},
 		{policy.GetJobLog, []string{"offset", "limit"}},
+		{policy.SearchMRs, []string{"project", "source_branch", "state", "author", "search", "limit"}},
 		{policy.CreateMRNote, []string{"project", "mr_iid", "body"}},
 		{policy.CreateMRDiffNote, []string{"project", "mr_iid", "body", "new_path", "new_line", "old_path", "old_line"}},
 		{policy.ListMRDiscussions, []string{"project", "mr_iid"}},
@@ -71,6 +74,88 @@ func TestToolSchemasExposeNewArguments(t *testing.T) {
 				t.Errorf("%s schema is missing %q", tc.name, property)
 			}
 		}
+	}
+}
+
+func TestSearchMRsBySourceBranch(t *testing.T) {
+	const branch = "DEL-38531-handshake-error-retry"
+	var requests atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		switch r.URL.Path {
+		case "/api/v4/merge_requests":
+			query := r.URL.Query()
+			if query.Get("source_branch") != branch || query.Get("scope") != "all" {
+				t.Errorf("global MR query = %v", query)
+			}
+			switch query.Get("page") {
+			case "1":
+				w.Header().Set("X-Next-Page", "2")
+				fmt.Fprintf(w, `[{"iid":1,"project_id":10,"source_branch":%q}]`, branch)
+			case "2":
+				fmt.Fprintf(w, `[{"iid":2,"project_id":11,"source_branch":%q}]`, branch)
+			default:
+				t.Errorf("unexpected page: %v", query)
+			}
+		case "/api/v4/projects/10":
+			fmt.Fprint(w, `{"id":10,"path_with_namespace":"group/private"}`)
+		case "/api/v4/projects/11":
+			fmt.Fprint(w, `{"id":11,"path_with_namespace":"group/root"}`)
+		case "/api/v4/projects/group/root/merge_requests":
+			if r.URL.Query().Get("source_branch") != branch {
+				t.Errorf("project MR query = %v", r.URL.Query())
+			}
+			fmt.Fprintf(w, `[{"iid":2,"project_id":11,"source_branch":%q}]`, branch)
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	tools := testTools(t, server.URL)
+	logger, err := audit.New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools.audit = logger
+	tools.cfg.Defaults.Allow = append(tools.cfg.Defaults.Allow, policy.SearchMRs)
+	tools.cfg.Projects = append(tools.cfg.Projects, config.ProjectRule{Group: "group/private", Deny: []string{policy.SearchMRs}})
+	specs := tools.handlerSpecs()
+	spec := specs[slices.IndexFunc(specs, func(s handlerSpec) bool { return s.name == policy.SearchMRs })]
+	for _, name := range tools.toolSpec(spec.name).InputSchema.Required {
+		if name == "project" || name == "source_branch" {
+			t.Fatalf("schema requires %s for all searches", name)
+		}
+	}
+	call := func(args map[string]any, wantError bool) string {
+		t.Helper()
+		var req mcp.CallToolRequest
+		req.Params.Arguments = args
+		result, err := tools.wrap(spec)(t.Context(), req)
+		if err != nil || result == nil || result.IsError != wantError {
+			t.Fatalf("search_mrs(%v) = %v, %v", args, result, err)
+		}
+		content, ok := mcp.AsTextContent(result.Content[0])
+		if !ok {
+			t.Fatalf("expected text content, got %v", result.Content)
+		}
+		return content.Text
+	}
+	call(map[string]any{}, true)
+	call(map[string]any{"source_branch": " "}, true)
+	call(map[string]any{"project": "group/private", "source_branch": branch}, true)
+	if count := requests.Load(); count != 0 {
+		t.Fatalf("invalid or denied calls sent %d requests", count)
+	}
+	var result []mrSummary
+	output := call(map[string]any{"source_branch": branch}, false)
+	if err := json.Unmarshal([]byte(output), &result); err != nil || len(result) != 1 ||
+		result[0].IID != 2 || result[0].Project != "group/root" {
+		t.Fatalf("branch search = %s, decode error = %v", output, err)
+	}
+	output = call(map[string]any{"project": "group/root", "source_branch": branch}, false)
+	if err := json.Unmarshal([]byte(output), &result); err != nil || len(result) != 1 || result[0].IID != 2 {
+		t.Fatalf("project search = %s, decode error = %v", output, err)
 	}
 }
 

@@ -100,6 +100,10 @@ func (t *Tools) authorize(action string, needsProject bool, args map[string]any)
 	if !needsProject {
 		return "", nil
 	}
+	if _, supplied := args["project"]; action == policy.SearchMRs && !supplied {
+		// The branch-only search checks policy on each result's project.
+		return "", nil
+	}
 	project := normalizeProject(t.cfg.GitLab.URL, getString(args, "project"))
 	if project == "" {
 		return "", errors.New("missing required argument: project")
@@ -209,7 +213,11 @@ func (t *Tools) handlerSpecs() []handlerSpec {
 		{name: policy.ListBranches, proj: true, desc: "List branches (optionally filtered)", opts: []mcp.ToolOption{mcp.WithString("project", mcp.Required()), mcp.WithString("search"), mcp.WithNumber("limit")}, fn: t.listBranches},
 		{name: policy.GetFile, proj: true, desc: "Read a file from the repo at a ref", opts: []mcp.ToolOption{mcp.WithString("project", mcp.Required()), mcp.WithString("path", mcp.Required()), mcp.WithString("ref")}, fn: t.getFile},
 		{name: policy.ListTree, proj: true, desc: "List repository tree entries", opts: []mcp.ToolOption{mcp.WithString("project", mcp.Required()), mcp.WithString("path"), mcp.WithString("ref"), mcp.WithBoolean("recursive")}, fn: t.listTree},
-		{name: policy.SearchMRs, proj: true, desc: "List/search merge requests in a project (any author)", opts: []mcp.ToolOption{mcp.WithString("project", mcp.Required()), mcp.WithString("state"), mcp.WithString("author"), mcp.WithString("search"), mcp.WithNumber("limit")}, fn: t.searchMRs},
+		{name: policy.SearchMRs, proj: true, desc: "Find merge requests by project or exact source branch (any author). Provide project, source_branch, or both.", opts: []mcp.ToolOption{
+			mcp.WithString("project", mcp.Description("GitLab project path. Omit to find the branch across permitted projects.")),
+			mcp.WithString("source_branch", mcp.Description("Exact source branch name. Required when project is omitted.")),
+			mcp.WithString("state"), mcp.WithString("author"), mcp.WithString("search"), mcp.WithNumber("limit"),
+		}, fn: t.searchMRs},
 		{name: policy.GetMR, proj: true, desc: "Get merge request details", opts: []mcp.ToolOption{mcp.WithString("project", mcp.Required()), mcp.WithNumber("mr_iid", mcp.Required())}, fn: t.getMR},
 		{name: policy.ListMRNotes, proj: true, desc: "List comments/notes on a merge request", opts: []mcp.ToolOption{mcp.WithString("project", mcp.Required()), mcp.WithNumber("mr_iid", mcp.Required()), mcp.WithNumber("limit")}, fn: t.listMRNotes},
 		{name: policy.CreateMRNote, proj: true, desc: "Post a general comment on a merge request", opts: []mcp.ToolOption{mcp.WithString("project", mcp.Required()), mcp.WithNumber("mr_iid", mcp.Required()), mcp.WithString("body", mcp.Required())}, fn: t.createMRNote},
@@ -457,6 +465,7 @@ func (t *Tools) listTree(ctx context.Context, args map[string]any) (string, erro
 type mrSummary struct {
 	IID          int64  `json:"iid"`
 	ID           int64  `json:"id"`
+	Project      string `json:"project,omitempty"`
 	Title        string `json:"title"`
 	State        string `json:"state"`
 	Author       string `json:"author"`
@@ -482,11 +491,22 @@ func mrSum(m *gitlab.BasicMergeRequest) mrSummary {
 }
 
 func (t *Tools) searchMRs(ctx context.Context, args map[string]any) (string, error) {
+	branch := strOpt(args, "source_branch")
+	if _, supplied := args["source_branch"]; supplied && (branch == nil || strings.TrimSpace(*branch) == "") {
+		return "", errors.New("source_branch must be a non-empty string")
+	}
+	if _, supplied := args["project"]; !supplied {
+		if branch == nil {
+			return "", errors.New("provide project or source_branch")
+		}
+		return t.searchMRsByBranch(ctx, args, *branch)
+	}
 	p := normalizeProject(t.cfg.GitLab.URL, getString(args, "project"))
 	opts := &gitlab.ListProjectMergeRequestsOptions{
 		State:          strOpt(args, "state"),
 		AuthorUsername: strOpt(args, "author"),
 		Search:         strOpt(args, "search"),
+		SourceBranch:   branch,
 		ListOptions:    gitlab.ListOptions{PerPage: limitArg(args)},
 	}
 	mrs, _, err := t.gl.MergeRequests.ListProjectMergeRequests(p, opts, gitlab.WithContext(ctx))
@@ -498,6 +518,57 @@ func (t *Tools) searchMRs(ctx context.Context, args map[string]any) (string, err
 		out = append(out, mrSum(m))
 	}
 	return toJSON(out), nil
+}
+
+func (t *Tools) searchMRsByBranch(ctx context.Context, args map[string]any, branch string) (string, error) {
+	limit := limitArg(args)
+	opts := &gitlab.ListMergeRequestsOptions{
+		State:          strOpt(args, "state"),
+		AuthorUsername: strOpt(args, "author"),
+		Search:         strOpt(args, "search"),
+		SourceBranch:   &branch,
+		Scope:          ptr("all"),
+		ListOptions:    gitlab.ListOptions{Page: 1, PerPage: limit},
+	}
+	out := []mrSummary{}
+	// Empty paths mark projects that were inaccessible or denied by policy.
+	projects := map[int64]string{}
+	for {
+		mrs, response, err := t.gl.MergeRequests.ListMergeRequests(opts, gitlab.WithContext(ctx))
+		if err != nil {
+			return "", err
+		}
+		for _, mr := range mrs {
+			if mr == nil || mr.ProjectID <= 0 || mr.SourceBranch != branch {
+				continue
+			}
+			path, checked := projects[mr.ProjectID]
+			if !checked {
+				project, response, err := t.gl.Projects.GetProject(mr.ProjectID, nil, gitlab.WithContext(ctx))
+				if err != nil {
+					if response == nil || (response.StatusCode != http.StatusNotFound && response.StatusCode != http.StatusForbidden) {
+						return "", fmt.Errorf("resolve merge request project for policy check: %w", err)
+					}
+				} else if project != nil && project.PathWithNamespace != "" && t.pol.Allowed(policy.SearchMRs, project.PathWithNamespace) {
+					path = project.PathWithNamespace
+				}
+				projects[mr.ProjectID] = path
+			}
+			if path == "" {
+				continue
+			}
+			summary := mrSum(mr)
+			summary.Project = path
+			out = append(out, summary)
+			if int64(len(out)) == limit {
+				return toJSON(out), nil
+			}
+		}
+		if response == nil || response.NextPage <= opts.Page {
+			return toJSON(out), nil
+		}
+		opts.Page = response.NextPage
+	}
 }
 
 func (t *Tools) getMR(ctx context.Context, args map[string]any) (string, error) {

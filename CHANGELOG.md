@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.0] - 2026-12-22
+
+### Added
+
+- Exact source branch filtering in `search_mrs`. Searches that omit `project`
+  return matches from permitted projects with the path needed for MR tools.
+
 ## [0.15.0] - 2026-12-22
 
 ### Added

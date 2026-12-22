@@ -256,6 +256,9 @@ All logs pass through the redactor before returned to the agent.
   guard against concurrent edits. If GitLab rejects a stale revision, read the
   latest file and review the edits before retrying.
 - `create_branch` — if `ref` omitted, uses the project's default branch.
+- `search_mrs` — accepts an exact `source_branch` with or without `project`.
+  With only a branch, it returns matches from projects that allow `search_mrs`,
+  including each match's `project` path and `iid` for follow-up calls.
 - `create_mr` — requires `title` and `source_branch`; `target_branch` picks the project's default branch if absent. This only *creates* the MR; there is no way to merge (by design).
 - `create_mr_note` — posts a general MR comment using `project`, `mr_iid`, and `body`. Add it to a project's `allow` list to enable it; it does not create a comment on a specific diff line.
 - `create_mr_diff_note` — starts an inline discussion and returns its ID, notes,
@@ -334,7 +337,7 @@ counts once per minute. Pass `-stats-interval 30s` to set the period or
 Start the server:
 ```bash
 ./gitlab-mcp --config ~/.config/gitlab-mcp/config.yaml
-# logs: gitlab-mcp 0.15.0 listening on 127.0.0.1:8787 (streamable HTTP)
+# logs: gitlab-mcp 0.16.0 listening on 127.0.0.1:8787 (streamable HTTP)
 ```
 
 Choose a long password at the hidden terminal prompt. The server retains a salted
