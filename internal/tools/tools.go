@@ -213,6 +213,13 @@ func (t *Tools) handlerSpecs() []handlerSpec {
 		{name: policy.GetMR, proj: true, desc: "Get merge request details", opts: []mcp.ToolOption{mcp.WithString("project", mcp.Required()), mcp.WithNumber("mr_iid", mcp.Required())}, fn: t.getMR},
 		{name: policy.ListMRNotes, proj: true, desc: "List comments/notes on a merge request", opts: []mcp.ToolOption{mcp.WithString("project", mcp.Required()), mcp.WithNumber("mr_iid", mcp.Required()), mcp.WithNumber("limit")}, fn: t.listMRNotes},
 		{name: policy.CreateMRNote, proj: true, desc: "Post a general comment on a merge request", opts: []mcp.ToolOption{mcp.WithString("project", mcp.Required()), mcp.WithNumber("mr_iid", mcp.Required()), mcp.WithString("body", mcp.Required())}, fn: t.createMRNote},
+		{name: policy.CreateMRDiffNote, proj: true, desc: "Start a discussion on a line in the latest merge request diff. Use new_line for an added line, old_line for a removed line, and both for unchanged context.", opts: []mcp.ToolOption{
+			mcp.WithString("project", mcp.Required()), mcp.WithInteger("mr_iid", mcp.Required(), mcp.Min(1)), mcp.WithString("body", mcp.Required()),
+			mcp.WithString("new_path", mcp.Required(), mcp.Description("File path on the new side of the diff")),
+			mcp.WithInteger("new_line", mcp.Min(1), mcp.Description("Line number on the new side of the diff")),
+			mcp.WithString("old_path", mcp.Description("File path on the old side of the diff. Defaults to new_path. Set both paths for a rename.")),
+			mcp.WithInteger("old_line", mcp.Min(1), mcp.Description("Line number on the old side of the diff")),
+		}, fn: t.createMRDiffNote},
 		{name: policy.ListMRDiscussions, proj: true, desc: "List all merge request discussions with notes, resolution status, and inline code positions", opts: []mcp.ToolOption{mcp.WithString("project", mcp.Required()), mcp.WithNumber("mr_iid", mcp.Required())}, fn: t.listMRDiscussions},
 		{name: policy.ReplyToMRDiscussion, proj: true, desc: "Reply within an existing merge request discussion, next to the original comment", opts: []mcp.ToolOption{mcp.WithString("project", mcp.Required()), mcp.WithNumber("mr_iid", mcp.Required()), mcp.WithString("discussion_id", mcp.Required()), mcp.WithString("body", mcp.Required())}, fn: t.replyToMRDiscussion},
 		{name: policy.GetMRChanges, proj: true, desc: "Get merge request diff (can be large)", opts: []mcp.ToolOption{mcp.WithString("project", mcp.Required()), mcp.WithNumber("mr_iid", mcp.Required())}, fn: t.getMRChanges},
@@ -503,9 +510,10 @@ func (t *Tools) getMR(ctx context.Context, args map[string]any) (string, error) 
 	}
 	type detail struct {
 		mrSummary
-		Description string `json:"description,omitempty"`
+		Description string                      `json:"description,omitempty"`
+		DiffRefs    gitlab.MergeRequestDiffRefs `json:"diff_refs,omitzero"`
 	}
-	return toJSON(detail{mrSummary: mrSum(&m.BasicMergeRequest), Description: m.Description}), nil
+	return toJSON(detail{mrSummary: mrSum(&m.BasicMergeRequest), Description: m.Description, DiffRefs: m.DiffRefs}), nil
 }
 
 func (t *Tools) listMRNotes(ctx context.Context, args map[string]any) (string, error) {

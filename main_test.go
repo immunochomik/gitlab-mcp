@@ -158,12 +158,12 @@ func TestHTTPToolProfiles(t *testing.T) {
 	for _, tc := range []struct {
 		query string
 		want  []string
-		hide  string
+		hide  []string
 	}{
-		{"", []string{"create_branch", "get_mr_changes", "get_job_log", "list_events"}, ""},
-		{"?profile=mr-author", []string{"get_mr", "create_branch", "commit_files", "create_mr"}, "get_job_log"},
-		{"?profile=code-review", []string{"get_mr", "get_mr_changes", "list_mr_discussions", "list_pipelines"}, "create_branch"},
-		{"?profile=ci-debug", []string{"get_mr", "get_job_log", "list_project_jobs"}, "create_mr"},
+		{"", []string{"create_branch", "get_mr_changes", "get_job_log", "list_events", "create_mr_diff_note"}, nil},
+		{"?profile=mr-author", []string{"get_mr", "create_branch", "commit_files", "create_mr"}, []string{"get_job_log", "create_mr_diff_note"}},
+		{"?profile=code-review", []string{"get_mr", "get_mr_changes", "list_mr_discussions", "list_pipelines", "create_mr_diff_note"}, []string{"create_branch"}},
+		{"?profile=ci-debug", []string{"get_mr", "get_job_log", "list_project_jobs"}, []string{"create_mr", "create_mr_diff_note"}},
 	} {
 		res := post(tc.query, "", init)
 		session := res.Header().Get("Mcp-Session-Id")
@@ -183,13 +183,13 @@ func TestHTTPToolProfiles(t *testing.T) {
 				t.Errorf("%q omitted %q", tc.query, name)
 			}
 		}
-		if tc.hide != "" {
-			if hasTool(tc.hide) {
-				t.Errorf("%q listed %q", tc.query, tc.hide)
+		for _, name := range tc.hide {
+			if hasTool(name) {
+				t.Errorf("%q listed %q", tc.query, name)
 			}
-			res := post(tc.query, session, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"`+tc.hide+`"}}`)
-			if !strings.Contains(res.Body.String(), "tool '"+tc.hide+"' not found") {
-				t.Errorf("%q call to %q returned HTTP %d: %s", tc.query, tc.hide, res.Code, res.Body)
+			res := post(tc.query, session, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"`+name+`"}}`)
+			if !strings.Contains(res.Body.String(), "tool '"+name+"' not found") {
+				t.Errorf("%q call to %q returned HTTP %d: %s", tc.query, name, res.Code, res.Body)
 			}
 		}
 	}

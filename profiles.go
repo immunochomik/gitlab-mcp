@@ -20,7 +20,7 @@ var toolProfiles = map[string][]string{
 	"code-review": {
 		policy.ListProjects, policy.GetProject, policy.GetFile, policy.ListTree,
 		policy.SearchMRs, policy.GetMR, policy.GetMRChanges,
-		policy.ListMRNotes, policy.ListMRDiscussions, policy.CreateMRNote, policy.ReplyToMRDiscussion,
+		policy.ListMRNotes, policy.ListMRDiscussions, policy.CreateMRNote, policy.CreateMRDiffNote, policy.ReplyToMRDiscussion,
 		policy.ListPipelines, policy.GetPipeline, policy.ListPipelineJobs,
 	},
 	"ci-debug": {

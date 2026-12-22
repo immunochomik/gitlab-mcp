@@ -53,6 +53,7 @@ projects:
     allow:
       - create_mr
       - create_mr_note
+      - create_mr_diff_note
       - reply_to_mr_discussion
       - update_mr
       # Uncomment to allow starting CI pipelines in this group:

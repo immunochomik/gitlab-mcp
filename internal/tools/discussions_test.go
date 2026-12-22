@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -91,6 +92,118 @@ func TestReplyToMRDiscussion(t *testing.T) {
 	}
 }
 
+func TestCreateMRDiffNote(t *testing.T) {
+	const mrPath = "/api/v4/projects/group%2Froot/merge_requests/42"
+	const body = "  Please check this.\n"
+	const refs = `{"base_sha":"base","start_sha":"start","head_sha":"head"}`
+	const path = "src/main.go"
+	for _, tc := range []struct {
+		name      string
+		args      map[string]any
+		position  map[string]any
+		refs      string
+		postError int
+		wantError string
+	}{
+		{name: "added", args: map[string]any{"new_line": 12}, position: map[string]any{"new_line": float64(12)}, refs: refs},
+		{name: "removed", args: map[string]any{"old_line": 5}, position: map[string]any{"old_line": float64(5)}, refs: refs},
+		{name: "unchanged in renamed file", args: map[string]any{"new_line": 12, "old_line": 5, "old_path": "src/old.go"},
+			position: map[string]any{"new_line": float64(12), "old_line": float64(5), "old_path": "src/old.go"}, refs: refs},
+		{name: "missing refs", args: map[string]any{"new_line": 12}, wantError: "diff refs are incomplete"},
+		{name: "partial refs", args: map[string]any{"new_line": 12}, refs: `{"head_sha":"head","base_sha":"base"}`, wantError: "diff refs are incomplete"},
+		{name: "failed post", args: map[string]any{"new_line": 12}, position: map[string]any{"new_line": float64(12)}, refs: refs,
+			postError: http.StatusBadGateway, wantError: "502"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wantPosition := map[string]any{
+				"position_type": "text", "base_sha": "base", "start_sha": "start", "head_sha": "head",
+				"new_path": path, "old_path": path,
+			}
+			maps.Copy(wantPosition, tc.position)
+			var requests []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests = append(requests, r.Method+" "+r.URL.EscapedPath())
+				switch r.Method {
+				case http.MethodGet:
+					if tc.refs == "" {
+						fmt.Fprint(w, `{"iid":42}`)
+					} else {
+						fmt.Fprintf(w, `{"iid":42,"diff_refs":%s}`, tc.refs)
+					}
+				case http.MethodPost:
+					var payload map[string]any
+					if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+						t.Error(err)
+					}
+					want := map[string]any{"body": body, "position": wantPosition}
+					if !reflect.DeepEqual(payload, want) {
+						t.Errorf("sent %#v, want %#v", payload, want)
+					}
+					if tc.postError != 0 {
+						http.Error(w, `{"message":"Bad gateway"}`, tc.postError)
+						return
+					}
+					w.WriteHeader(http.StatusCreated)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"id": "inline-thread", "notes": []map[string]any{{
+							"id": 9, "body": body, "resolvable": true, "position": wantPosition,
+						}},
+					})
+				}
+			}))
+			defer srv.Close()
+			args := map[string]any{"project": srv.URL + "/group/root.git", "mr_iid": 42, "body": body, "new_path": path}
+			maps.Copy(args, tc.args)
+			out, err := testTools(t, srv.URL).createMRDiffNote(context.Background(), args)
+			wantRequests := []string{"GET " + mrPath}
+			if tc.position != nil {
+				wantRequests = append(wantRequests, "POST "+mrPath+"/discussions")
+			}
+			if !reflect.DeepEqual(requests, wantRequests) {
+				t.Errorf("requests = %v, want %v", requests, wantRequests)
+			}
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("got %v, want error containing %q", err, tc.wantError)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var discussion mrDiscussion
+			if err := json.Unmarshal([]byte(out), &discussion); err != nil {
+				t.Fatal(err)
+			}
+			if discussion.ID != "inline-thread" || !discussion.Resolvable || discussion.Position == nil ||
+				!reflect.DeepEqual(discussion.Notes, []discussionNote{{ID: 9, Body: body}}) {
+				t.Fatalf("unexpected discussion: %s", out)
+			}
+		})
+	}
+}
+
+func TestGetMRDiffRefs(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"iid":42,"title":"Example","diff_refs":{"base_sha":"base","start_sha":"start","head_sha":"head"}}`)
+	}))
+	defer srv.Close()
+	out, err := testTools(t, srv.URL).getMR(context.Background(), map[string]any{"project": "group/root", "mr_iid": 42})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		IID      int64             `json:"iid"`
+		DiffRefs map[string]string `json:"diff_refs"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.IID != 42 || !reflect.DeepEqual(got.DiffRefs, map[string]string{"base_sha": "base", "start_sha": "start", "head_sha": "head"}) {
+		t.Fatalf("unexpected MR: %s", out)
+	}
+}
+
 func TestMRDiscussionValidationPolicyAndErrors(t *testing.T) {
 	requests := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -101,13 +214,36 @@ func TestMRDiscussionValidationPolicyAndErrors(t *testing.T) {
 	tools := testTools(t, srv.URL)
 	tools.audit, _ = audit.New("")
 	for _, spec := range tools.handlerSpecs() {
-		if spec.name != policy.ListMRDiscussions && spec.name != policy.ReplyToMRDiscussion {
+		if spec.name != policy.ListMRDiscussions && spec.name != policy.ReplyToMRDiscussion && spec.name != policy.CreateMRDiffNote {
 			continue
 		}
 		t.Run(spec.name, func(t *testing.T) {
+			before := requests
 			for _, iid := range []any{nil, 0, -1, 1.5, "42", json.Number("1.5")} {
-				if _, err := spec.fn(context.Background(), map[string]any{"project": "group/root", "mr_iid": iid, "discussion_id": "thread-id", "body": "reply"}); err == nil {
+				if _, err := spec.fn(context.Background(), map[string]any{"project": "group/root", "mr_iid": iid, "discussion_id": "thread-id", "body": "reply", "new_path": "file.go", "new_line": 5}); err == nil {
 					t.Errorf("accepted invalid iid: %v", iid)
+				}
+			}
+			if spec.name == policy.CreateMRDiffNote {
+				for _, tc := range []struct {
+					key   string
+					value any
+				}{
+					{"body", " \n"}, {"new_path", ""}, {"new_line", 0},
+					{"new_line", 2.5}, {"new_line", "4"}, {"old_line", -1},
+					{"old_path", " "},
+				} {
+					args := map[string]any{"project": "group/root", "mr_iid": 42, "body": "comment", "new_path": "file.go", "new_line": 5}
+					args[tc.key] = tc.value
+					if _, err := spec.fn(context.Background(), args); err == nil || !strings.Contains(err.Error(), tc.key) {
+						t.Errorf("invalid %s (%v): %v", tc.key, tc.value, err)
+					}
+				}
+				if _, err := spec.fn(context.Background(), map[string]any{"project": "group/root", "mr_iid": 42, "body": "comment", "new_path": "file.go"}); err == nil || !strings.Contains(err.Error(), "at least one") {
+					t.Errorf("missing line numbers: %v", err)
+				}
+				if requests != before {
+					t.Fatal("invalid diff note reached GitLab")
 				}
 			}
 			if spec.name == policy.ReplyToMRDiscussion {
@@ -124,14 +260,13 @@ func TestMRDiscussionValidationPolicyAndErrors(t *testing.T) {
 			}
 			call := func(project string) string {
 				req := mcp.CallToolRequest{}
-				req.Params.Arguments = map[string]any{"project": project, "mr_iid": 42, "discussion_id": "thread-id", "body": "reply"}
+				req.Params.Arguments = map[string]any{"project": project, "mr_iid": 42, "discussion_id": "thread-id", "body": "reply", "new_path": "file.go", "new_line": 5}
 				result, err := tools.wrap(spec)(context.Background(), req)
 				if err != nil || !result.IsError {
 					t.Fatalf("expected tool error: %#v, %v", result, err)
 				}
 				return result.Content[0].(mcp.TextContent).Text
 			}
-			before := requests
 			call("group/root")
 			tools.cfg.Defaults.Allow = append(tools.cfg.Defaults.Allow, spec.name)
 			call("")

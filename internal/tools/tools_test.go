@@ -60,6 +60,7 @@ func TestToolSchemasExposeNewArguments(t *testing.T) {
 		{policy.ListPipelineJobs, []string{"scope", "include_retried", "include_bridges", "follow_downstream", "max_depth", "page", "limit"}},
 		{policy.GetJobLog, []string{"offset", "limit"}},
 		{policy.CreateMRNote, []string{"project", "mr_iid", "body"}},
+		{policy.CreateMRDiffNote, []string{"project", "mr_iid", "body", "new_path", "new_line", "old_path", "old_line"}},
 		{policy.ListMRDiscussions, []string{"project", "mr_iid"}},
 		{policy.ReplyToMRDiscussion, []string{"project", "mr_iid", "discussion_id", "body"}},
 		{policy.UpdateMR, []string{"project", "mr_iid", "title", "description"}},

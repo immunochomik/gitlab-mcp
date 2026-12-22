@@ -20,7 +20,7 @@ Activity:
 - `list_events`, `list_project_events`
 
 Merge requests:
-- `search_mrs`, `get_mr`, `list_mr_notes`, `create_mr_note`, `list_mr_discussions`, `reply_to_mr_discussion`, `get_mr_changes`, `create_mr`, `update_mr` (never merges)
+- `search_mrs`, `get_mr`, `list_mr_notes`, `create_mr_note`, `create_mr_diff_note`, `list_mr_discussions`, `reply_to_mr_discussion`, `get_mr_changes`, `create_mr`, `update_mr` (never merges)
 
 Writes (optional):
 - `create_branch`, `commit_files`
@@ -258,6 +258,15 @@ All logs pass through the redactor before returned to the agent.
 - `create_branch` — if `ref` omitted, uses the project's default branch.
 - `create_mr` — requires `title` and `source_branch`; `target_branch` picks the project's default branch if absent. This only *creates* the MR; there is no way to merge (by design).
 - `create_mr_note` — posts a general MR comment using `project`, `mr_iid`, and `body`. Add it to a project's `allow` list to enable it; it does not create a comment on a specific diff line.
+- `create_mr_diff_note` — starts an inline discussion and returns its ID, notes,
+  resolution status, and position. Pass `project`, `mr_iid`, `body`, and
+  `new_path`. Use `new_line` for an added line, `old_line` for a removed line,
+  or both line numbers for unchanged context. For a renamed file, pass the
+  original path as `old_path`. Otherwise `old_path` defaults to `new_path`.
+  The tool fetches GitLab's latest `diff_refs` automatically. `get_mr` also
+  returns these refs (`base_sha`, `start_sha`, and `head_sha`) when available.
+  Enable `create_mr_diff_note` in `defaults.allow` or a matching project's
+  `allow` list, then restart the server.
 - `list_mr_discussions` — accepts `project` and `mr_iid`, fetching all pages of
   discussions. Returns an array with each discussion's `id`, `resolvable`,
   `resolved`, and `notes` (each note's `id`, author username, and `body`). A thread
@@ -325,7 +334,7 @@ counts once per minute. Pass `-stats-interval 30s` to set the period or
 Start the server:
 ```bash
 ./gitlab-mcp --config ~/.config/gitlab-mcp/config.yaml
-# logs: gitlab-mcp 0.14.0 listening on 127.0.0.1:8787 (streamable HTTP)
+# logs: gitlab-mcp 0.15.0 listening on 127.0.0.1:8787 (streamable HTTP)
 ```
 
 Choose a long password at the hidden terminal prompt. The server retains a salted
@@ -341,7 +350,7 @@ Configure the agent with one of these URLs to limit its available tools.
 | URL | Tools |
 | --- | --- |
 | `http://127.0.0.1:8787/mcp?profile=mr-author` | Browse the repo, create branches, commit files, and create or update MRs |
-| `http://127.0.0.1:8787/mcp?profile=code-review` | Read diffs, notes, discussions, and CI status, and post review comments or replies |
+| `http://127.0.0.1:8787/mcp?profile=code-review` | Read diffs, notes, discussions, and CI status, and post general comments, inline threads, or replies |
 | `http://127.0.0.1:8787/mcp?profile=ci-debug` | Inspect pipelines, jobs, logs, and reports, and run CI actions or download raw artifacts |
 
 All three share project lookup, file reads, and MR lookup. Project allow/deny

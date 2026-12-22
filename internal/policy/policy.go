@@ -27,6 +27,7 @@ const (
 	GetMR                = "get_mr"
 	ListMRNotes          = "list_mr_notes"
 	CreateMRNote         = "create_mr_note"
+	CreateMRDiffNote     = "create_mr_diff_note"
 	ListMRDiscussions    = "list_mr_discussions"
 	ReplyToMRDiscussion  = "reply_to_mr_discussion"
 	GetMRChanges         = "get_mr_changes"
@@ -51,7 +52,7 @@ const (
 // All is the full action catalog.
 var All = []string{
 	ListProjects, ListEvents, ListProjectEvents, GetProject, ListBranches, GetFile, ListTree,
-	SearchMRs, GetMR, ListMRNotes, CreateMRNote, ListMRDiscussions, ReplyToMRDiscussion, GetMRChanges, CreateMR, UpdateMR,
+	SearchMRs, GetMR, ListMRNotes, CreateMRNote, CreateMRDiffNote, ListMRDiscussions, ReplyToMRDiscussion, GetMRChanges, CreateMR, UpdateMR,
 	CreateBranch, CommitFiles,
 	ListPipelines, CreatePipeline, GetPipeline, ListPipelineJobs, ListProjectJobs, CancelJob, DownloadJobArtifacts, GetJob, PlayJob, RetryJob, GetJobLog, GetTrivyReport,
 }
